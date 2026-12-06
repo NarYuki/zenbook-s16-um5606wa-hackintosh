@@ -56,8 +56,7 @@ OpenCoreはファームウェアのブート順を書き換えない設定（`La
 
 ## 起動しない場合の切り分け順
 
-- OpenCoreのロゴ前後で停止: `Booter/Quirks` の `DevirtualiseMmio` と `SetupVirtualMap` を反転
-- `[EB|#LOG:EXITBS:START]` で停止: 同上
+- `EXITBS:START` で停止（1回目の実機起動で発生）: 4GB超の実行時MMIO領域が原因とみて `DevirtualiseMmio=true` + `MmioWhitelist` に変更済み。まだ止まるなら `SetupVirtualMap` を反転
 - カーネルパニック (`cpuid`/`tsc`/`lapic`): `opencore-*.txt` の `OCCPU: ... FSB` 行を確認（100MHz前後が正）
 - `[PCI configuration begin]` で停止: boot-args に `npci=0x3000`
 - タッチパッド無反応: USBマウスで続行し、後で対処

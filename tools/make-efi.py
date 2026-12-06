@@ -62,8 +62,15 @@ c['ACPI']['Patch'] = [dict(Base='', BaseSkip=0, Comment='_OSI to XOSI (pairs wit
                            Find=b'_OSI', Limit=0, Mask=b'', OemTableId=b'', Replace=b'XOSI', ReplaceMask=b'',
                            Skip=0, TableLength=0, TableSignature=b'')]
 # ---- Booter
-c['Booter']['MmioWhitelist'] = []; c['Booter']['Patch'] = []
-c['Booter']['Quirks'].update(AvoidRuntimeDefrag=True, DevirtualiseMmio=False, EnableSafeModeSlide=True,
+# Firmware exposes 5 runtime MMIO regions (from Linux "efi: ... MMIO range"):
+#   0xE0000000 256MB, 0xFD000000 30MB, 0xFEE00000 4KB, 0xFEE01000 17MB, 0x880000000 514MB.
+# Keep the four below 4 GB as runtime; DevirtualiseMmio drops only the 514 MB one above 4 GB,
+# which otherwise stalls the hand-off to the kernel at EXITBS:START.
+c['Booter']['MmioWhitelist'] = [dict(Address=a, Comment=cm, Enabled=True) for a, cm in (
+    (0xE0000000, 'PCI ECAM (256 MB)'), (0xFD000000, 'FCH/SPI/HPET etc. (30 MB)'),
+    (0xFEE00000, 'Local APIC (4 KB)'), (0xFEE01000, 'up to 4 GB incl. flash (17 MB)'))]
+c['Booter']['Patch'] = []
+c['Booter']['Quirks'].update(AvoidRuntimeDefrag=True, DevirtualiseMmio=True, EnableSafeModeSlide=True,
     EnableWriteUnprotector=False, ProvideCustomSlide=True, RebuildAppleMemoryMap=True,
     SetupVirtualMap=False, SyncRuntimePermissions=True, ResizeAppleGpuBars=-1)
 # ---- DeviceProperties
