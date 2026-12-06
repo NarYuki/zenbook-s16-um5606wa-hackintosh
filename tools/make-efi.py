@@ -51,6 +51,14 @@ for src, bundle, comment in KEXTS:
                      ExecutablePath=f'Contents/MacOS/{exe}' if exe else '', MaxKernel='', MinKernel='',
                      PlistPath='Contents/Info.plist'))
 
+# VoodooI2CHID's sensor hub driver attaches to a USB HID device here and panics in
+# IOHIDDevice::didTerminate at shutdown. The touchpad does not need it.
+ip = f'{OUT}/OC/Kexts/VoodooI2CHID.kext/Contents/Info.plist'
+info = plistlib.load(open(ip, 'rb'))
+for k in ('Sensor Hub Event Driver', 'Intel ACPI Sensor Hub Enabler'):
+    del info['IOKitPersonalities'][k]
+plistlib.dump(info, open(ip, 'wb'))
+
 c = plistlib.load(open(f'{R}/src/OpenCorePkg/Docs/Sample.plist', 'rb'))
 for k in [k for k in c if k.startswith('#')]:
     del c[k]
@@ -60,7 +68,14 @@ c['ACPI']['Add'] = [dict(Comment=s, Enabled=True, Path=s) for s in ssdts]
 c['ACPI']['Delete'] = []
 c['ACPI']['Patch'] = [dict(Base='', BaseSkip=0, Comment='_OSI to XOSI (pairs with SSDT-XOSI)', Count=0, Enabled=True,
                            Find=b'_OSI', Limit=0, Mask=b'', OemTableId=b'', Replace=b'XOSI', ReplaceMask=b'',
-                           Skip=0, TableLength=0, TableSignature=b'')]
+                           Skip=0, TableLength=0, TableSignature=b''),
+    # AMD ALIB(1, ..) does "Local1 = A026 (Local0); Return (Local1)" but A026 returns nothing.
+    # macOS ACPICA rejects that (AE_AML_NO_RETURN_VALUE) on every AC0._PSR call.
+    # Call A026 as a statement and return Zero instead.
+    dict(Base='', BaseSkip=0, Comment='ALIB: do not use the missing return value of A026', Count=1, Enabled=True,
+         Find=bytes.fromhex('70413032366061413030370B83AAA461'), Limit=0, Mask=b'', OemTableId=b'ALIB\0\0\0\0',
+         Replace=bytes.fromhex('4130323660A3A3413030370B83AAA400'), ReplaceMask=b'',
+         Skip=0, TableLength=32536, TableSignature=b'SSDT')]
 # ---- Booter
 # Firmware exposes 5 runtime MMIO regions (from Linux "efi: ... MMIO range"):
 #   0xE0000000 256MB, 0xFD000000 30MB, 0xFEE00000 4KB, 0xFEE01000 17MB, 0x880000000 514MB.
