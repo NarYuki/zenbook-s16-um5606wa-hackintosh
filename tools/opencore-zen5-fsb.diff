@@ -1,0 +1,42 @@
+diff --git a/Library/OcCpuLib/OcCpuLib.c b/Library/OcCpuLib/OcCpuLib.c
+index d373a57..473e7e6 100644
+--- a/Library/OcCpuLib/OcCpuLib.c
++++ b/Library/OcCpuLib/OcCpuLib.c
+@@ -693,18 +693,17 @@ ScanAmdProcessor (
+       case AMD_CPU_EXT_FAMILY_1AH:
+         if (Cpu->CPUFrequencyFromVMT == 0) {
+           CofVid          = AsmReadMsr64 (K10_PSTATE_STATUS);
+-          CoreFrequencyID = (UINT8)BitFieldRead64 (CofVid, 0, 11); // 12-bit field for FID
+-
+-          // On AMD Family 1Ah and later, if the Frequency ID (FID) exceeds 0x0f,
+-          // the core frequency is scaled by a factor of 5. This scaling behavior
+-          // is based on Linux kernel logic for handling higher frequency multipliers
+-          // in newer AMD CPUs, where the FID no longer directly correlates to the
+-          // bus ratio.
+-          if (CoreFrequencyID > 0x0f) {
+-            CoreFrequencyID *= 5;
++          //
++          // Family 1Ah: CpuFid is a 12-bit field in units of 5 MHz (no divisor).
++          // It does not fit UINT8 (e.g. 0x190 = 2000 MHz), so do not derive the
++          // ratio from a truncated FID. Use the measured TSC frequency in
++          // 100 MHz units instead, which yields the usual 100 MHz FSB.
++          //
++          CoreFrequencyID = 0;
++          MaxBusRatio     = (UINT8)DivU64x32 (Cpu->CPUFrequency + 50000000ULL, 100000000);
++          if ((MaxBusRatio == 0) && (BitFieldRead64 (CofVid, 0, 11) != 0)) {
++            MaxBusRatio = (UINT8)DivU64x32 (BitFieldRead64 (CofVid, 0, 11) * 5 + 50, 100);
+           }
+-
+-          MaxBusRatio = (UINT8)(CoreFrequencyID);
+         }
+ 
+         //
+@@ -814,8 +813,6 @@ ScanAmdProcessor (
+       //
+       if (MaxBusRatio == 0) {
+         Cpu->FSBFrequency = 100000000; // 100 MHz like Intel part.
+-      } else if (Cpu->ExtFamily == AMD_CPU_EXT_FAMILY_1AH) {
+-        Cpu->FSBFrequency = DivU64x32 (Cpu->CPUFrequency, CoreFrequencyID);  // No divisor for Family 1Ah
+       } else {
+         Cpu->FSBFrequency = DivU64x32 (Cpu->CPUFrequency, MaxBusRatio);
+       }

@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Assemble the OpenCore EFI for ASUS Zenbook S 16 UM5606WA (Ryzen AI 9 HX 370)."""
+import plistlib, shutil, os, subprocess, uuid, secrets, sys
+R = '/home/natsu/dev/Hackintosh'
+BUILD = f'{R}/src/audk/Build/OpenCorePkg/{sys.argv[1] if len(sys.argv) > 1 else "DEBUG"}_GCC/X64'
+X = f'{R}/dl/x'
+OUT = f'{R}/EFI'
+CORES = 12
+shutil.rmtree(OUT, ignore_errors=True)
+for d in ('BOOT', 'OC/ACPI', 'OC/Drivers', 'OC/Kexts', 'OC/Tools', 'OC/Resources'):
+    os.makedirs(f'{OUT}/{d}')
+shutil.copy(f'{BUILD}/Bootstrap.efi', f'{OUT}/BOOT/BOOTx64.efi')
+shutil.copy(f'{BUILD}/OpenCore.efi', f'{OUT}/OC/OpenCore.efi')
+for d in ('OpenRuntime.efi', 'ResetNvramEntry.efi'):
+    shutil.copy(f'{BUILD}/{d}', f'{OUT}/OC/Drivers/{d}')
+shutil.copy(f'{R}/dl/HfsPlus.efi', f'{OUT}/OC/Drivers/HfsPlus.efi')
+shutil.copy(f'{BUILD}/Shell.efi', f'{OUT}/OC/Tools/OpenShell.efi')
+ssdts = ['SSDT-EC-USBX.aml', 'SSDT-PLUG-ALT.aml', 'SSDT-XOSI.aml']
+for s in ssdts:
+    shutil.copy(f'{R}/acpi-src/{s}', f'{OUT}/OC/ACPI/{s}')
+
+# (source dir, bundle path inside Kexts, enabled, comment)
+KEXTS = [
+    ('Lilu/Lilu.kext', 'Lilu.kext', 'Patching engine'),
+    ('VirtualSMC/Kexts/VirtualSMC.kext', 'VirtualSMC.kext', 'SMC emulation'),
+    ('VirtualSMC/Kexts/SMCBatteryManager.kext', 'SMCBatteryManager.kext', 'Battery'),
+    ('ECEnabler/ECEnabler.kext', 'ECEnabler.kext', 'Allow >8-bit EC fields (battery)'),
+    ('ForgedInvariant/ForgedInvariant.kext', 'ForgedInvariant.kext', 'TSC sync'),
+    ('RestrictEvents/RestrictEvents.kext', 'RestrictEvents.kext', 'CPU name, sbvmm'),
+    ('NVMeFix/NVMeFix.kext', 'NVMeFix.kext', 'NVMe power management'),
+    ('MCE/AppleMCEReporterDisabler.kext', 'AppleMCEReporterDisabler.kext', 'AMD: disable MCE reporter'),
+    ('BrightnessKeys/BrightnessKeys.kext', 'BrightnessKeys.kext', 'Brightness keys'),
+    ('VoodooPS2/VoodooPS2Controller.kext', 'VoodooPS2Controller.kext', 'PS/2 keyboard (ATK3001)'),
+    (None, 'VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Keyboard.kext', 'PS/2 keyboard'),
+    ('VoodooI2C/VoodooI2C.kext', 'VoodooI2C.kext/Contents/PlugIns/VoodooInput.kext', 'Multitouch'),
+    (None, 'VoodooI2C.kext/Contents/PlugIns/VoodooGPIO.kext', 'GPIO'),
+    (None, 'VoodooI2C.kext/Contents/PlugIns/VoodooI2CServices.kext', 'I2C services'),
+    (None, 'VoodooI2C.kext', 'AMD I2C controller AMDI0010 (I2CC)'),
+    ('VoodooI2C/VoodooI2CHID.kext', 'VoodooI2CHID.kext', 'Touchpad ASUP1207 (I2C HID, polling)'),
+]
+kadd = []
+for src, bundle, comment in KEXTS:
+    if src:
+        top = bundle.split('/')[0]
+        if not os.path.exists(f'{OUT}/OC/Kexts/{top}'):
+            shutil.copytree(f'{X}/{src}', f'{OUT}/OC/Kexts/{top}', symlinks=True)
+    info = plistlib.load(open(f'{OUT}/OC/Kexts/{bundle}/Contents/Info.plist', 'rb'))
+    exe = info.get('CFBundleExecutable')
+    assert not exe or os.path.exists(f'{OUT}/OC/Kexts/{bundle}/Contents/MacOS/{exe}'), bundle
+    kadd.append(dict(Arch='x86_64', BundlePath=bundle, Comment=comment, Enabled=True,
+                     ExecutablePath=f'Contents/MacOS/{exe}' if exe else '', MaxKernel='', MinKernel='',
+                     PlistPath='Contents/Info.plist'))
+
+c = plistlib.load(open(f'{R}/src/OpenCorePkg/Docs/Sample.plist', 'rb'))
+for k in [k for k in c if k.startswith('#')]:
+    del c[k]
+
+# ---- ACPI
+c['ACPI']['Add'] = [dict(Comment=s, Enabled=True, Path=s) for s in ssdts]
+c['ACPI']['Delete'] = []
+c['ACPI']['Patch'] = [dict(Base='', BaseSkip=0, Comment='_OSI to XOSI (pairs with SSDT-XOSI)', Count=0, Enabled=True,
+                           Find=b'_OSI', Limit=0, Mask=b'', OemTableId=b'', Replace=b'XOSI', ReplaceMask=b'',
+                           Skip=0, TableLength=0, TableSignature=b'')]
+# ---- Booter
+c['Booter']['MmioWhitelist'] = []; c['Booter']['Patch'] = []
+c['Booter']['Quirks'].update(AvoidRuntimeDefrag=True, DevirtualiseMmio=False, EnableSafeModeSlide=True,
+    EnableWriteUnprotector=False, ProvideCustomSlide=True, RebuildAppleMemoryMap=True,
+    SetupVirtualMap=False, SyncRuntimePermissions=True, ResizeAppleGpuBars=-1)
+# ---- DeviceProperties
+c['DeviceProperties']['Add'] = {}; c['DeviceProperties']['Delete'] = {}
+# ---- Kernel
+c['Kernel']['Add'] = kadd
+c['Kernel']['Block'] = []; c['Kernel']['Force'] = []
+amd = plistlib.load(open(f'{R}/dl/amd_patches.plist', 'rb'))['Kernel']['Patch']
+n = 0
+for p in amd:
+    if 'cpuid_cores_per_package' in p['Comment']:
+        r = bytearray(p['Replace']); assert r[1] == 0 and r[0] in (0xB8, 0xBA), r.hex()
+        r[1] = CORES; p['Replace'] = bytes(r); n += 1
+assert n == 4
+amd.append(dict(Arch='x86_64', Base='__ZN11IOPCIBridge13probeBusGatedEP14probeBusParams',
+    Comment='Strix | IOPCIFamily probeBusGated | Disable 10 bit tags (26.x: bt ebx,0x11; jae -> jmp)',
+    Count=1, Enabled=True, Find=bytes.fromhex('0FBAE311734A488B4178488B4020F6404201'),
+    Identifier='com.apple.iokit.IOPCIFamily', Limit=0, Mask=b'', MaxKernel='25.99.99', MinKernel='25.0.0',
+    Replace=bytes.fromhex('0FBAE311EB4A488B4178488B4020F6404201'), ReplaceMask=b'', Skip=0))
+c['Kernel']['Patch'] = amd
+c['Kernel']['Emulate'].update(DummyPowerManagement=True, Cpuid1Data=b'', Cpuid1Mask=b'')
+c['Kernel']['Quirks'].update(AppleCpuPmCfgLock=False, AppleXcpmCfgLock=False, DisableIoMapper=False,
+    DisableLinkeditJettison=True, PanicNoKextDump=True, PowerTimeoutKernelPanic=True,
+    ProvideCurrentCpuInfo=True, XhciPortLimit=False, SetApfsTrimTimeout=0)
+# ---- Misc
+c['Misc']['Boot'].update(HideAuxiliary=False, PickerMode='Builtin', ShowPicker=True, Timeout=5,
+    PollAppleHotKeys=True, LauncherOption='Disabled')
+c['Misc']['Debug'].update(AppleDebug=True, ApplePanic=True, DisableWatchDog=True, DisplayLevel=2147483650, Target=67)
+c['Misc']['Security'].update(AllowSetDefault=True, ScanPolicy=0, SecureBootModel='Disabled', Vault='Optional',
+    ExposeSensitiveData=6, BlacklistAppleUpdate=True)
+c['Misc']['Entries'] = []
+c['Misc']['Tools'] = [dict(Arguments='', Auxiliary=True, Comment='UEFI Shell', Enabled=True, Flavour='OpenShell:UEFIShell:Shell',
+    FullNvramAccess=False, Name='UEFI Shell', Path='OpenShell.efi', RealPath=False, TextMode=False)]
+# ---- NVRAM
+A = '7C436110-AB2A-4BBB-A880-FE41995C9F82'; B = '4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102'; U = '4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14'
+c['NVRAM']['Add'] = {
+    U: {'DefaultBackgroundColor': bytes(4)},
+    B: {'revpatch': 'sbvmm,cpuname', 'revcpu': 1, 'revcpuname': 'AMD Ryzen AI 9 HX 370', 'rtc-blacklist': b''},
+    A: {'boot-args': '-v keepsyms=1 debug=0x100 -vi2c-force-polling', 'csr-active-config': bytes(4),
+        'prev-lang:kbd': b'', 'run-efi-updater': 'No', 'ForceDisplayRotationInEFI': 0},
+}
+c['NVRAM']['Delete'] = {k: list(v) for k, v in c['NVRAM']['Add'].items()}
+c['NVRAM']['WriteFlash'] = True
+# ---- PlatformInfo (kept stable across rebuilds)
+idf = f'{R}/tools/smbios.plist'
+if os.path.exists(idf):
+    ids = plistlib.load(open(idf, 'rb'))
+else:
+    line = subprocess.check_output([f'{R}/src/OpenCorePkg/Utilities/macserial/macserial', '-m', 'MacBookPro16,2', '-n', '1'], text=True)
+    sn, mlb = [x.strip() for x in line.strip().split('|')][-2:]
+    ids = dict(SystemSerialNumber=sn, MLB=mlb, SystemUUID=str(uuid.uuid4()).upper(), ROM=secrets.token_bytes(6))
+    plistlib.dump(ids, open(idf, 'wb'))
+g = c['PlatformInfo']['Generic']
+g.update(SystemProductName='MacBookPro16,2', **ids)
+c['PlatformInfo'].update(Automatic=True, UpdateSMBIOSMode='Create')
+# ---- UEFI
+c['UEFI']['Drivers'] = [dict(Arguments=a, Comment='', Enabled=True, HideVerbose=False, LoadEarly=False, Path=p)
+                        for p, a in (('OpenRuntime.efi', ''), ('HfsPlus.efi', ''), ('ResetNvramEntry.efi', '--preserve-boot'))]
+c['UEFI']['Output'].update(UIScale=2, Resolution='Max', ProvideConsoleGop=True, TextRenderer='BuiltinGraphics')
+c['UEFI']['Quirks'].update(RequestBootVarRouting=True, ReleaseUsbOwnership=False, EnableVectorAcceleration=True, ResizeGpuBars=-1)
+c['UEFI']['ReservedMemory'] = []
+plistlib.dump(c, open(f'{OUT}/OC/config.plist', 'wb'), sort_keys=True)
+print('EFI written:', OUT, '| kexts:', len(kadd), '| kernel patches:', len(amd))

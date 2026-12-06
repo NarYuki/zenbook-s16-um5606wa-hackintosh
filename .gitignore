@@ -1,0 +1,6 @@
+# 再取得・再生成できるもの、再配布できないもの
+src/
+dl/
+recovery/
+bios/raw/
+*.log

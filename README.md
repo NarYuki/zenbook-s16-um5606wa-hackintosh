@@ -1,0 +1,82 @@
+# Zenbook S 16 UM5606WA (Ryzen AI 9 HX 370 / Radeon 890M) Hackintosh
+
+対象: macOS 26 Tahoe / OpenCore 1.0.8（Zen 5 FSB修正入りの自前ビルド）/ SMBIOS MacBookPro16,2
+
+**実機では未起動です。** QEMU上でOpenCoreの起動・config読み込み・ピッカー表示までは確認済み。
+macOSカーネル以降は実機でしか確かめられません。
+
+## なぜ普通の手順で動かないか
+
+| 問題 | 対処 |
+|---|---|
+| OpenCore 1.0.8 が Zen 5 (family 1Ah) の周波数IDを8bitに切り詰め、FSBを約9.6MHzと誤算する（正しくは100MHz）。カーネルのタイマーが約10倍ずれる | `tools/opencore-zen5-fsb.diff` を当ててソースからビルド |
+| ファームウェアがCPUを `ACPI0007` デバイス (`\_SB.PLTF.C000`〜`C017`) で定義しており、macOSが認識しない | `SSDT-PLUG-ALT`（Processorオブジェクト24個） |
+| AMD_Vanilla は 1Ah を公式サポート外 | パッチ自体はそのまま使用（同じHX 370機での動作報告あり）。コア数は12 (`0x0C`) |
+| macOS 26.x で IOPCIFamily の10bitタグ無効化パッチが一致しない | 26.x用の追加パッチ（`bt ebx,0x11; jae→jmp`） |
+| `_OSI` が Windows 前提（`OSTB/TPOS/TSOS`） | `SSDT-XOSI` + `_OSI→XOSI` リネーム |
+
+BIOSイメージ (`bios/raw/UM5606WAAS.321`) からACPIテーブルを抽出したものが `bios/acpi`、逆アセンブルが `bios/dsl`。
+
+## 動くはず / 動かない
+
+| | 状態 |
+|---|---|
+| CPU (12C/24T) | 上記パッチで起動する見込み |
+| 内蔵キーボード (PS/2 `ATK3001`) | VoodooPS2 |
+| タッチパッド (`ASUP1207`, I2CC, GPIO pin 8) | VoodooI2C + VoodooI2CHID、ポーリングモード |
+| NVMe / USB / バッテリー | 標準ドライバ + NVMeFix / SMCBatteryManager + ECEnabler |
+| **GPU (Radeon 890M)** | **ドライバなし。画面は出るがアクセラレーションなし（非常に遅い）** |
+| **Wi-Fi (MT7925) / Bluetooth** | **非対応** |
+| **音声 (ALC294 + CS35L56アンプ)** | **非対応**（Tahoe は AppleHDA 自体が無い） |
+| スリープ | 未検証。使わない前提 |
+
+GPUとWi-Fiには第三者の実験的ドライバがある（下記）。このEFIには入れていない。
+
+## BIOS設定
+
+F2 → F7 (Advanced Mode)
+
+- Secure Boot Control: Disabled（現状すでに無効）
+- Fast Boot: Disabled
+
+## インストール手順
+
+1. FAT32のUSBメモリをマウントして書き込む（フォーマットはしない）
+   ```bash
+   tools/write-usb.sh /run/media/$USER/<ラベル>
+   ```
+2. 有線LANを用意する。復旧環境はネットからmacOS本体を落とすので必須。
+   USB-LANアダプタ（RTL8153 / AX88179 系）が無難。
+3. インストール先は**外付けSSDを推奨**。内蔵NVMeにはWindowsとLUKSのArchがあり空き領域が無い。
+   ディスクユーティリティで内蔵 `Micron 2500` を絶対に消去しないこと。
+4. 起動時に Esc → USBを選択 → OpenCoreピッカーで `macOS Base System` を選ぶ。
+5. 止まったら、画面の写真とUSB直下の `opencore-*.txt` を見せてください。
+
+OpenCoreはファームウェアのブート順を書き換えない設定（`LauncherOption=Disabled`）。
+
+## 起動しない場合の切り分け順
+
+- OpenCoreのロゴ前後で停止: `Booter/Quirks` の `DevirtualiseMmio` と `SetupVirtualMap` を反転
+- `[EB|#LOG:EXITBS:START]` で停止: 同上
+- カーネルパニック (`cpuid`/`tsc`/`lapic`): `opencore-*.txt` の `OCCPU: ... FSB` 行を確認（100MHz前後が正）
+- `[PCI configuration begin]` で停止: boot-args に `npci=0x3000`
+- タッチパッド無反応: USBマウスで続行し、後で対処
+
+## 再生成
+
+```bash
+tools/build-opencore.sh        # OpenCore をビルド
+python3 tools/make-efi.py DEBUG   # EFI/ を生成（RELEASE も可）
+src/OpenCorePkg/Utilities/ocvalidate/ocvalidate EFI/OC/config.plist
+```
+
+シリアル等は `tools/smbios.plist` に保存され、再生成しても変わらない。
+
+## インストール後の実験的ドライバ（未導入）
+
+どれも個人開発・1機種のみで検証・SIP無効が必要・カーネルパニックの可能性あり。
+一部は PolyForm Noncommercial ライセンス。
+
+- GPU (890M, Metal): <https://github.com/thanhnndev/strix-890m-macos>（同じHX 370 + 2880x1800 OLED、ただしdGPU搭載機）、
+  <https://github.com/Shrewdzl/strix-point-radeon-macos>
+- Wi-Fi (MT7925) / Bluetooth / CS35L56: <https://github.com/thanhnndev/ga403wm-hackintosh>
