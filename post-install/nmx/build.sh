@@ -157,6 +157,23 @@ bad=$(for d in "$U"/*.dylib; do otool -L "$d" | tail -n +2 | awk '{print $1}' | 
 [ -z "$bad" ] || die "システム外を参照しているライブラリがあります: $bad"
 P=$OUT/GPUBundles/NVMTLDriver.bundle/Contents
 cp "$W/out-plugin/NVMTLDriver" "$P/MacOS/"
+# air-runtime: プラグインが Apple のシェーダー（AIR ビットコード）を読むための LLVM 21.1.8（Apache-2.0）と zstd。
+# 無いと macOS 自身の metallib（CoreDisplay, QuartzCore）を変換できず、WindowServer が Metal の準備で abort する。
+# 上流は NullMoth の配布物から入れている。ここではリポジトリにある Shrewdzl の配布物（SHA256 確認済み）から取り出す
+TGZ="$REPO/post-install/gpu/pkg/strix-point-radeon-macos-v1.0-preview.tar.gz"
+( cd "$(dirname "$TGZ")" && shasum -a 256 -c "$(basename "$TGZ").sha256" >/dev/null ) || die "$TGZ の SHA256 が合いません"
+AR=$(mktemp -d); tar xzf "$TGZ" -C "$AR" --strip-components 1 PhxGPU/NVMTLDriver.bundle/Contents/MacOS/air-runtime \
+  PhxGPU/NVMTLDriver.bundle/Contents/Resources/air-runtime 2>/dev/null ||
+  tar xzf "$TGZ" -C "$AR" --strip-components 1 '*/PhxGPU/NVMTLDriver.bundle/Contents/*/air-runtime'
+mkdir -p "$P/Resources"
+cp -R "$AR/PhxGPU/NVMTLDriver.bundle/Contents/MacOS/air-runtime" "$P/MacOS/"
+cp -R "$AR/PhxGPU/NVMTLDriver.bundle/Contents/Resources/air-runtime" "$P/Resources/"
+rm -rf "$AR"
+( cd "$P/MacOS/air-runtime" && shasum -a 256 -c >/dev/null <<SUMS ) || die "air-runtime の中身が想定と違います"
+c8f4db33ebf63a2e691690435b4a8bf470c0f307b10a09a0c8c58930f0dc499d  libLLVM.dylib
+261ca1b875b5f4bbc6b01d405cabc61d9ad9988f0aaab59e420f5b14ec94a0e3  libzstd.1.dylib
+SUMS
+for d in "$P/MacOS/air-runtime"/*.dylib; do codesign -f -s - "$d" 2>/dev/null; done
 /usr/bin/python3 -I -c "import plistlib,sys; plistlib.dump({'CFBundleExecutable':'NVMTLDriver','CFBundleIdentifier':'com.nullmoth.NVMTLDriver',
  'CFBundleInfoDictionaryVersion':'6.0','CFBundleName':'NVMTLDriver','CFBundlePackageType':'BNDL',
  'CFBundleShortVersionString':'0.1','CFBundleVersion':'0.1'}, open(sys.argv[1],'wb'))" "$P/Info.plist"
