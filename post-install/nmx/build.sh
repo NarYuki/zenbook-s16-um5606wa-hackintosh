@@ -111,6 +111,7 @@ nm -u "$M/build-codecs/libvulkan_radeon.dylib" | grep _drmNmxMmap >/dev/null || 
 log 翻訳器 / NVMTLDriver / Vulkan ローダ
 cargo build -q --release --manifest-path "$W/fork-plugin/translator/wrapper/Cargo.toml" --target-dir "$W/fork-plugin/translator/target"
 mkdir -p "$W/out-plugin"
+git -C "$W/fork-plugin" checkout -- plugin && git -C "$W/fork-plugin" apply "$HERE/plugin-seed.patch"   # 共有の索引キャッシュ（seed）を読む
 ( cd "$W/fork-plugin/plugin" && xcrun clang -arch x86_64 -bundle -fobjc-arc -O1 -DNVMTL_RELEASE=1 -Wno-protocol \
     -Wno-incomplete-implementation \
     -I"$W/Vulkan-Headers/include" -o "$W/out-plugin/NVMTLDriver" NVMTLDevice.m \
@@ -178,7 +179,10 @@ for d in "$P/MacOS/air-runtime"/*.dylib; do codesign -f -s - "$d" 2>/dev/null; d
  'CFBundleInfoDictionaryVersion':'6.0','CFBundleName':'NVMTLDriver','CFBundlePackageType':'BNDL',
  'CFBundleShortVersionString':'0.1','CFBundleVersion':'0.1'}, open(sys.argv[1],'wb'))" "$P/Info.plist"
 codesign -f -s - "$OUT/GPUBundles/NVMTLDriver.bundle" 2>/dev/null
-cp "$W/hub/scripts/nvmtl-allow.txt" "$OUT/GPUBundles/nvmtl-allow.txt"
+cat "$HERE/nvmtl-deny.txt" "$W/hub/scripts/nvmtl-allow.txt" > "$OUT/GPUBundles/nvmtl-allow.txt"   # 拒否が先（"*" より上）
+mkdir -p "$OUT/tools"
+xcrun clang -arch x86_64 -fobjc-arc -O1 -framework Foundation -o "$OUT/tools/nmx-seed" "$HERE/nmx-seed.m"
+codesign -f -s - "$OUT/tools/nmx-seed" 2>/dev/null
 for k in NMXGPU NMXAccel NMXAGDC; do codesign -f -s - "$OUT/kexts/$k.kext" 2>/dev/null; done
 ( cd "$OUT" && find . -type f ! -name SHA256SUMS -exec shasum -a 256 {} + | sort -k2 > SHA256SUMS )
 echo "完了: $OUT"

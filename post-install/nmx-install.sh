@@ -99,6 +99,28 @@ if [ $accel = 1 ]; then
   done
 fi
 
+# ---- シェーダー索引の共有 seed（--accel のとき）。macOS 自身の metallib を 1 回だけ root で索引し、その記録
+# （aircache/idx2-*.plist、数 MB）を /Library/GPUBundles/nvmtl/seed に置く。各アプリは初回にそれを自分のキャッシュへ
+# 複製するので、アプリごとに QuartzCore などを索引し直さない（QuartzCore + CoreImage + CoreDisplay の初回 9 秒 -> 1.3 秒）
+if [ $accel = 1 ]; then
+  SEED=$GB/nvmtl/seed/aircache
+  if [ $dry = 1 ]; then echo "[dry-run] シェーダー索引の seed を $SEED に作る（数分）"
+  else
+    echo "シェーダーの索引を作ります（3 分ほど）..."
+    T=$(mktemp -d); rm -rf "$GB/nvmtl/seed" /var/root/Library/Caches/nvmtl
+    find /System/Library/Frameworks /System/Library/PrivateFrameworks /System/iOSSupport -name '*.metallib' -size +1k -print0 2>/dev/null |
+      HOME=$T xargs -0 "$O/tools/nmx-seed" "$GB/NVMTLDriver.bundle/Contents/MacOS/NVMTLDriver" | tail -1
+    mkdir -p "$SEED"
+    find "$T" /var/root/Library/Caches/nvmtl -name 'idx2-*.plist' -exec cp {} "$SEED/" \; 2>/dev/null || true
+    n=$(ls "$SEED" | wc -l | tr -d ' ')
+    [ "$n" -gt 0 ] || die "索引の記録ができませんでした"
+    ( cd "$SEED" && cat idx2-*.plist | shasum -a 256 | cut -c1-16 ) > "$SEED/.gen"
+    chown -R root:wheel "$GB/nvmtl/seed"; chmod -R go-w,a+rX "$GB/nvmtl/seed"
+    rm -rf "$T" /var/root/Library/Caches/nvmtl
+    echo "   seed: $n 個の索引（$(du -sh "$SEED" | cut -f1)）"
+  fi
+fi
+
 # ---- zero-copy flip を起動時にオン（--accel のとき）。CPU で画面をコピーする方式（既定）は 2880x1800 で極端に遅い
 FD=/Library/LaunchDaemons/com.zenbook.nmx-flip.plist
 if [ $accel = 1 ]; then

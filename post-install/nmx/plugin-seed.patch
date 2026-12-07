@@ -1,0 +1,61 @@
+diff --git a/plugin/NVMTLLibraryLoad.m b/plugin/NVMTLLibraryLoad.m
+index a1420ea..4cc8a33 100644
+--- a/plugin/NVMTLLibraryLoad.m
++++ b/plugin/NVMTLLibraryLoad.m
+@@ -151,7 +151,48 @@ static int nvmtl_xlate_ready(void) {
+ 
+ static _Atomic unsigned long gAirHit, gAirMiss, gAirStored;
+ 
++#include <sys/clonefile.h>
++#include <copyfile.h>
++/* Zenbook S16 (nmx-seed): a root-owned, pre-translated cache that every process copies into its own cache once.
++ * Each sandboxed app has its own cache folder, so without this every app translated QuartzCore & co. again on its first
++ * launch. The files are named by the hash of what they hold (AIR, library, translator tag), so a seed entry is only ever
++ * used for exactly the input it was made from. /Library/GPUBundles/nvmtl/seed/<kind>/.gen names the seed's generation;
++ * a process copies (APFS clone: no extra disk space) the files it does not have yet and leaves a .seeded-<gen> mark, so
++ * later starts cost one access(). Only root can write the seed (nmx-install.sh builds it). */
++#define NVMTL_SEED_ROOT "/Library/GPUBundles/nvmtl/seed"
++void nvlog(const char *fmt, ...);
++static void nvmtl_seed_into(NSString *dir, const char *kind) {
++    if (!dir || getenv("NVMTL_NO_SEED")) return;
++    char seed[PATH_MAX], genp[PATH_MAX], gen[65] = {0};
++    snprintf(seed, sizeof seed, "%s/%s", NVMTL_SEED_ROOT, kind);
++    snprintf(genp, sizeof genp, "%s/.gen", seed);
++    FILE *g = fopen(genp, "r"); if (!g) return;
++    if (!fgets(gen, sizeof gen, g)) gen[0] = 0;
++    fclose(g); gen[strcspn(gen, "\r\n/")] = 0; if (!gen[0]) return;
++    char mark[PATH_MAX]; snprintf(mark, sizeof mark, "%s/.seeded-%s", dir.fileSystemRepresentation, gen);
++    if (access(mark, F_OK) == 0) return;
++    DIR *d = opendir(seed); if (!d) return;
++    unsigned long n = 0, fail = 0; struct dirent *e;
++    while ((e = readdir(d))) {
++        if (e->d_name[0] == '.') continue;
++        char src[PATH_MAX], dst[PATH_MAX];
++        snprintf(src, sizeof src, "%s/%s", seed, e->d_name);
++        snprintf(dst, sizeof dst, "%s/%s", dir.fileSystemRepresentation, e->d_name);
++        if (access(dst, F_OK) == 0) continue;
++        if (clonefile(src, dst, CLONE_NOFOLLOW | CLONE_NOOWNERCOPY) == 0 || copyfile(src, dst, NULL, COPYFILE_DATA) == 0) n++;
++        else fail++;
++    }
++    closedir(d);
++    int fd = open(mark, O_CREAT | O_WRONLY, 0644); if (fd >= 0) close(fd);
++    if (n || fail) nvlog("seed: %lu %s file(s) from %s (%lu failed)", n, kind, seed, fail);
++}
++static NSString *nvmtl_aircache_dir_pick(void);
+ static NSString *nvmtl_aircache_dir(void) {
++    static dispatch_once_t seeded; NSString *d = nvmtl_aircache_dir_pick();
++    dispatch_once(&seeded, ^{ nvmtl_seed_into(d, "aircache"); });
++    return d;
++}
++static NSString *nvmtl_aircache_dir_pick(void) {
+     static NSString *dir; static dispatch_once_t once;
+     dispatch_once(&once, ^{
+         const char *e = getenv("NVMTL_AIRCACHE");
+@@ -318,6 +359,7 @@ static BOOL nvmtl_dir_writable(NSString *d) {
+         if (nvmtl_dir_writable(beside)) dir = beside;
+         else if (nvmtl_dir_writable(tmp)) { dir = tmp; nvlog("spvcache: %s is not writable here - caching in %s", beside.UTF8String, tmp.UTF8String); }
+         else nvlog("spvcache: no writable folder in this process (%s, %s) - translated shaders are not cached", beside.UTF8String, tmp.UTF8String);
++        nvmtl_seed_into(dir, "spvcache");
+     });
+     return dir;
+ }

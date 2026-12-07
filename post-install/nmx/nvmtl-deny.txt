@@ -1,0 +1,17 @@
+# Zenbook S16: 画面に何も描かない裏方のデーモンは 890M を使わせない（build.sh が上流の許可リストの先頭に付ける）。
+# 初めて GPU を使うたびに macOS のシェーダーを丸ごと翻訳するので、CPU と電池を大きく食う
+# （2026-12-07: mediaanalysisd が 385 MB 翻訳して CPU 95%）。拒否されたプロセスは GPU 無しの処理になる。
+# 許可リストは最初に決まった行で読むのをやめるので、-Name は上流の "*" より上に置く必要がある。
+-mediaanalysisd
+-mediaanalysisd-access
+-photoanalysisd
+-photolibraryd
+-suggestd
+-knowledge-agent
+-siriknowledged
+-intelligenceplatformd
+-corespotlightd
+-mds_stores
+-mdworker_shared
+-avconferenced
+-SafeEjectGPUAgent
