@@ -1,0 +1,84 @@
+# 進捗メモ（2026-12-07 時点）
+
+PCを初期化する前の引き継ぎ用。手順や設定の説明は [README.md](README.md)、ここは「どこまで進んだか」と「初期化後にどう再開するか」。
+
+対象: ASUS Zenbook S 16 UM5606WA / BIOS 321 / Ryzen AI 9 HX 370 / macOS 26 Tahoe / OpenCore 1.0.8（自前ビルド）
+
+## 現在地
+
+- **実機で復旧環境（BaseSystem、Darwin 25.6.0）が起動する。** シャットダウンも正常。
+- USBメモリ（TransMemory 116GB）をフルインストーラ `Install macOS Tahoe` に作り直し、EFIパーティションに最新のEFIを書き込み済み。
+- **フルインストーラからの起動と、macOSのインストール本体はまだ試していない。** 次にやるのはここ。
+
+## できたこと
+
+| 項目 | 内容 | 実機確認 |
+|---|---|---|
+| BIOS解析 | BIOSイメージからACPIテーブル52個を抽出・逆アセンブル（`tools/fwacpi.py` → `bios/acpi`, `bios/dsl`） | — |
+| Zen 5のFSB誤算 | OpenCore 1.0.8 が周波数IDを8bitに切り詰めFSBを約9.6MHzと誤算。`tools/opencore-zen5-fsb.diff` で修正してビルド | 済（FSB 99.8MHz、12C/24T） |
+| CPU定義 | ファームウェアは `ACPI0007` デバイスでCPUを定義。`SSDT-PLUG-ALT` でProcessorオブジェクト24個を追加 | 済 |
+| EC / USB電源 | `SSDT-EC-USBX`（偽EC + USBX） | 済（読み込み） |
+| `_OSI` | `SSDT-XOSI` + `_OSI→XOSI` リネーム | 済（読み込み） |
+| AMDカーネルパッチ | AMD_Vanilla（コア数12）+ macOS 26.x用のIOPCIFamily追加パッチ、計26個 | 済 |
+| カーネル引き渡しで停止 | `EXITBS:START` で止まった。4GB超の実行時MMIO領域が原因。`DevirtualiseMmio` + `MmioWhitelist`（4GB未満の4領域） | 済（起動した） |
+| シャットダウン時のパニック | VoodooI2CHIDのセンサーハブ機能が原因。Info.plistから該当personalityを削除 | 済（解消） |
+| SMBIOS | MacBookPro16,2。シリアル等は `tools/smbios.plist` に固定 | — |
+| USB作成 | EFIの書き込みと検証 | 済 |
+
+## 未解決・未確認
+
+- **`\_SB.ALIB` のACPIエラー連発（保留中）**: 起動ログに `AE_AML_NO_RETURN_VALUE` が大量に出る。
+  ファームウェアの `ALIB` が、値を返さない `A026` の戻り値を使っているのが原因。
+  バイナリパッチを入れたが実機では消えていない。起動自体には影響なし。
+  再開時はUSB直下の `opencore-*.txt` で `ALIB:` パッチの `replaced` 回数を見る（0ならパッチが一致していない）。
+- **タッチパッド**: VoodooI2C（ポーリングモード）を入れたが、動作は未確認。
+- **スリープ**: 未検証。
+- **インストール後の動作全般**: 未検証。
+
+## 動かないもの（このEFIでは対応していない）
+
+- GPU（Radeon 890M）: ドライバなし。画面は出るがアクセラレーションなしで非常に遅い。
+- Wi-Fi（MT7925）/ Bluetooth
+- 音声（ALC294 + CS35L56アンプ）
+
+GPUとWi-Fiには第三者の実験的ドライバがある（READMEの末尾）。未導入。
+Wi-Fiドライバ（itlmt7925 0.1.0）はWPA2-PSK/オープンのみで、WPA3・802.1X・6GHz非対応。Wi-Fi 7は実質使えない見込み。
+
+## 初期化で消えるもの
+
+Gitに入っていて、GitHubから戻せるもの:
+
+- `EFI/`（修正版OpenCoreのバイナリ込み。**これをUSBにコピーするだけで起動できる**）
+- `tools/`, `acpi-src/`, `bios/acpi`, `bios/dsl`, `logs/`, `tools/smbios.plist`
+
+Gitに入っておらず、消えるもの（どれも再取得できる）:
+
+| 場所 | 中身 | 戻し方 |
+|---|---|---|
+| `src/` (2.2GB) | OpenCore / audk のソースとビルド結果 | `tools/build-opencore.sh`。EFIを作り直さないなら不要 |
+| `dl/` | kextなどのダウンロード物 | 各配布元から再取得。`tools/make-efi.py` を再実行する場合のみ必要 |
+| `recovery/` (917MB) | 復旧用BaseSystem | macrecoveryで再取得。フルインストーラがあるので不要 |
+| `bios/raw/` | BIOSイメージ | ASUSのサポートページから `UM5606WAAS321.zip` を再取得 |
+
+使っているkextのバージョン: Lilu 1.7.2 / VirtualSMC 1.3.8（+SMCBatteryManager）/ ECEnabler 1.0.6 / ForgedInvariant 1.5.0 /
+RestrictEvents 1.1.6 / NVMeFix 1.1.3 / AppleMCEReporterDisabler / BrightnessKeys 1.0.3 / VoodooPS2Controller 2.3.7 / VoodooI2C 2.9.1（+VoodooI2CHID）
+
+## 初期化後の再開手順
+
+1. リポジトリを取得する。
+   ```bash
+   git clone https://github.com/NarYuki/zenbook-s16-um5606wa-hackintosh.git
+   ```
+2. USBは作成済みなのでそのまま使える。EFIを入れ直す場合はUSBを挿して次を実行する（`sda1` はUSBのEFIパーティション。`lsblk` で確認すること）。
+   ```bash
+   udisksctl mount -b /dev/sda1 && cp -r EFI /run/media/$USER/EFI/ && sync && udisksctl unmount -b /dev/sda1
+   ```
+3. BIOSで Secure Boot と Fast Boot を無効にする（初期化では変わらないはず）。
+4. 起動時に Esc → USB → OpenCoreピッカーで `Install macOS Tahoe` を選ぶ。
+5. インストール先は外付けSSDを推奨。内蔵に入れる場合は、初期化のときに空き領域を確保しておく。
+6. 止まったら、画面の写真とUSB直下の `opencore-*.txt` を残す。
+
+## 注意
+
+- macOSのディスクユーティリティで内蔵NVMe（Micron 2500）を消去すると、WindowsもLinuxも消える。
+- OpenCoreはファームウェアのブート順を書き換えない設定（`LauncherOption=Disabled`）。USBを抜けば元の起動に戻る。
