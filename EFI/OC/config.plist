@@ -8,6 +8,14 @@
 		<array>
 			<dict>
 				<key>Comment</key>
+				<string>SSDT-ACPSR.aml</string>
+				<key>Enabled</key>
+				<true/>
+				<key>Path</key>
+				<string>SSDT-ACPSR.aml</string>
+			</dict>
+			<dict>
+				<key>Comment</key>
 				<string>SSDT-EC-USBX.aml</string>
 				<key>Enabled</key>
 				<true/>
@@ -79,14 +87,14 @@
 				<key>BaseSkip</key>
 				<integer>0</integer>
 				<key>Comment</key>
-				<string>ALIB: do not use the missing return value of A026</string>
+				<string>AC0._PSR to XPSR (pairs with SSDT-ACPSR)</string>
 				<key>Count</key>
 				<integer>1</integer>
 				<key>Enabled</key>
 				<true/>
 				<key>Find</key>
 				<data>
-				cEEwMjZgYUEwMDcLg6qkYQ==
+				FEcHX1BTUgA=
 				</data>
 				<key>Limit</key>
 				<integer>0</integer>
@@ -95,11 +103,10 @@
 				</data>
 				<key>OemTableId</key>
 				<data>
-				QUxJQgAAAAA=
 				</data>
 				<key>Replace</key>
 				<data>
-				QTAyNmCjo0EwMDcLg6qkAA==
+				FEcHWFBTUgA=
 				</data>
 				<key>ReplaceMask</key>
 				<data>
@@ -107,10 +114,10 @@
 				<key>Skip</key>
 				<integer>0</integer>
 				<key>TableLength</key>
-				<integer>32536</integer>
+				<integer>75694</integer>
 				<key>TableSignature</key>
 				<data>
-				U1NEVA==
+				RFNEVA==
 				</data>
 			</dict>
 		</array>

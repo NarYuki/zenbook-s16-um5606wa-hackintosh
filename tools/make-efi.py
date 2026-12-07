@@ -22,7 +22,7 @@ for d in ('OpenRuntime.efi', 'ResetNvramEntry.efi'):
     shutil.copy(f'{BUILD}/{d}', f'{OUT}/OC/Drivers/{d}')
 shutil.copy(f'{R}/dl/HfsPlus.efi', f'{OUT}/OC/Drivers/HfsPlus.efi')
 shutil.copy(f'{BUILD}/Shell.efi', f'{OUT}/OC/Tools/OpenShell.efi')
-ssdts = ['SSDT-EC-USBX.aml', 'SSDT-PLUG-ALT.aml', 'SSDT-XOSI.aml']
+ssdts = ['SSDT-ACPSR.aml', 'SSDT-EC-USBX.aml', 'SSDT-PLUG-ALT.aml', 'SSDT-XOSI.aml']
 for s in ssdts:
     shutil.copy(f'{R}/acpi-src/{s}', f'{OUT}/OC/ACPI/{s}')
 
@@ -76,13 +76,13 @@ c['ACPI']['Delete'] = []
 c['ACPI']['Patch'] = [dict(Base='', BaseSkip=0, Comment='_OSI to XOSI (pairs with SSDT-XOSI)', Count=0, Enabled=True,
                            Find=b'_OSI', Limit=0, Mask=b'', OemTableId=b'', Replace=b'XOSI', ReplaceMask=b'',
                            Skip=0, TableLength=0, TableSignature=b''),
-    # AMD ALIB(1, ..) does "Local1 = A026 (Local0); Return (Local1)" but A026 returns nothing.
-    # macOS ACPICA rejects that (AE_AML_NO_RETURN_VALUE) on every AC0._PSR call.
-    # Call A026 as a statement and return Zero instead.
-    dict(Base='', BaseSkip=0, Comment='ALIB: do not use the missing return value of A026', Count=1, Enabled=True,
-         Find=bytes.fromhex('70413032366061413030370B83AAA461'), Limit=0, Mask=b'', OemTableId=b'ALIB\0\0\0\0',
-         Replace=bytes.fromhex('4130323660A3A3413030370B83AAA400'), ReplaceMask=b'',
-         Skip=0, TableLength=32536, TableSignature=b'SSDT')]
+    # AC0._PSR fails in AMD ALIB on every poll under macOS: rename it, SSDT-ACPSR replaces it.
+    # (Patching ALIB itself does not work: the live table has the same length as the image
+    # but neither the method header nor its body bytes are found in it.)
+    dict(Base='', BaseSkip=0, Comment='AC0._PSR to XPSR (pairs with SSDT-ACPSR)', Count=1, Enabled=True,
+         Find=bytes.fromhex('1447075F50535200'), Limit=0, Mask=b'', OemTableId=b'',
+         Replace=bytes.fromhex('1447075850535200'), ReplaceMask=b'',
+         Skip=0, TableLength=75694, TableSignature=b'DSDT')]
 # ---- Booter
 # Firmware exposes 5 runtime MMIO regions (from Linux "efi: ... MMIO range"):
 #   0xE0000000 256MB, 0xFD000000 30MB, 0xFEE00000 4KB, 0xFEE01000 17MB, 0x880000000 514MB.
