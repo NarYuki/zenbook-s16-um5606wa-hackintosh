@@ -9,6 +9,7 @@ PCを初期化する前の引き継ぎ用。手順や設定の説明は [README.
 - **実機で復旧環境（BaseSystem、Darwin 25.6.0）が起動する。** シャットダウンも正常。
 - USBメモリ（TransMemory 116GB）をフルインストーラ `Install macOS Tahoe` に作り直し、EFIパーティションに最新のEFIを書き込み済み。
 - **フルインストーラ（`Install macOS Tahoe`）も実機で起動する。** 最初は `EXITBS:START` で止まったが、`slide=167` の固定で起動した。
+- USBが2秒おきにしか反応しない問題は `ItlXhciKick.kext` で解消し、インストーラの画面まで進んだ。
 - **macOSのインストール本体はまだ試していない。** 次にやるのはここ。
 
 ## できたこと
@@ -23,16 +24,15 @@ PCを初期化する前の引き継ぎ用。手順や設定の説明は [README.
 | AMDカーネルパッチ | AMD_Vanilla（コア数12）+ macOS 26.x用のIOPCIFamily追加パッチ、計26個 | 済 |
 | カーネル引き渡しで停止 | `EXITBS:START` で止まった。4GB超の実行時MMIO領域が原因。`DevirtualiseMmio` + `MmioWhitelist`（4GB未満の4領域） | 済（起動した） |
 | 配置位置による停止 | slideが乱数で上端寄り（126、242）になると `EXITBS:START` で止まる。起動引数で `slide=167` に固定 | 済（インストーラが起動した） |
+| USBが動かない | Strix のxHCIは1番目の割り込み口しか割り込みを上げない。`ItlXhciKick.kext` を追加 | 済（インストーラが起動した） |
+| ALIBのACPIエラー連発 | `AC0._PSR` を `SSDT-ACPSR` で置き換え（ALIB自体へのパッチは実機のテーブルに一致しなかった） | 済（連発が止まった） |
 | シャットダウン時のパニック | VoodooI2CHIDのセンサーハブ機能が原因。Info.plistから該当personalityを削除 | 済（解消） |
 | SMBIOS | MacBookPro16,2。シリアル等は `tools/smbios.plist` に固定 | — |
 | USB作成 | EFIの書き込みと検証 | 済 |
 
 ## 未解決・未確認
 
-- **`\_SB.ALIB` のACPIエラー連発（保留中）**: 起動ログに `AE_AML_NO_RETURN_VALUE` が大量に出る。
-  ファームウェアの `ALIB` が、値を返さない `A026` の戻り値を使っているのが原因。
-  バイナリパッチを入れたが実機では消えていない。起動自体には影響なし。
-  再開時はUSB直下の `opencore-*.txt` で `ALIB:` パッチの `replaced` 回数を見る（0ならパッチが一致していない）。
+- `EC0._INI` から起動時に1回だけALIBのACPIエラーが出る。繰り返さないので放置。
 - **タッチパッド**: VoodooI2C（ポーリングモード）を入れたが、動作は未確認。
 - **スリープ**: 未検証。
 - **インストール後の動作全般**: 未検証。

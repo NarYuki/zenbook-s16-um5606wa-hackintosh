@@ -44,6 +44,10 @@ KEXTS = [
     (None, 'VoodooI2C.kext/Contents/PlugIns/VoodooI2CServices.kext', 'I2C services'),
     (None, 'VoodooI2C.kext', 'AMD I2C controller AMDI0010 (I2CC)'),
     ('VoodooI2C/VoodooI2CHID.kext', 'VoodooI2CHID.kext', 'Touchpad ASUP1207 (I2C HID, polling)'),
+    # Strix xHCI (1022:151x) raise their single MSI vector only for interrupter 0, but Apple's
+    # driver puts all transfer events on interrupter 1: they are picked up every 2.048 s.
+    # ItlXhciKick (thanhnndev/ga403wm-hackintosh v2.1, Clear BSD) signals the event source every ms.
+    ('ItlXhciKick/ItlXhciKick.kext', 'ItlXhciKick.kext', 'USB: service secondary xHCI event rings (AMD Strix)'),
 ]
 kadd = []
 for src, bundle, comment in KEXTS:
@@ -131,7 +135,7 @@ A = '7C436110-AB2A-4BBB-A880-FE41995C9F82'; B = '4D1FDA02-38C7-4A6A-9CC6-4BCCA8B
 c['NVRAM']['Add'] = {
     U: {'DefaultBackgroundColor': bytes(4)},
     B: {'revpatch': 'sbvmm,cpuname', 'revcpu': 1, 'revcpuname': 'AMD Ryzen AI 9 HX 370', 'rtc-blacklist': b''},
-    A: {'boot-args': '-v keepsyms=1 debug=0x100 -vi2c-force-polling slide=167', 'csr-active-config': bytes(4),
+    A: {'boot-args': '-v keepsyms=1 debug=0x100 -vi2c-force-polling slide=167 msgbuf=1048576', 'csr-active-config': bytes(4),
         'prev-lang:kbd': b'', 'run-efi-updater': 'No', 'ForceDisplayRotationInEFI': 0},
 }
 c['NVRAM']['Delete'] = {k: list(v) for k, v in c['NVRAM']['Add'].items()}

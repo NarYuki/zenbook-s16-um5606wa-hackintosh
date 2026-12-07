@@ -2,7 +2,7 @@
 
 対象: macOS 26 Tahoe / OpenCore 1.0.8（Zen 5 FSB修正入りの自前ビルド）/ SMBIOS MacBookPro16,2
 
-**実機で復旧環境（macOS 26.x / Darwin 25.6.0）の起動まで確認済み。** インストール本体は未実施。
+**実機で復旧環境とフルインストーラ（macOS 26.x / Darwin 25.6.0）の起動まで確認済み。** インストール本体は未実施。
 
 実機で確認できたこと:
 
@@ -10,10 +10,7 @@
 - ACPIパッチ、AMDカーネルパッチ、kext 16本がすべて適用される
 - シャットダウン時のカーネルパニックは解消（VoodooI2CHIDのセンサーハブ機能を無効化）
 
-未解決:
-
-- 起動ログに `\_SB.ALIB` の `AE_AML_NO_RETURN_VALUE` が連発する。`A026` の戻り値を使わないパッチを入れたが実機では消えていない（保留中）。
-  再開時は `opencore-*.txt` で `ALIB:` パッチの `replaced` 回数を確認する。
+- フルインストーラ（USB）が起動する。USBメモリの読み込みも動作
 
 ## なぜ普通の手順で動かないか
 
@@ -21,6 +18,8 @@
 |---|---|
 | 4GB超（`0x880000000`、514MB）の実行時MMIO領域があり、カーネルへの引き渡し（`EXITBS:START`）で止まる | `DevirtualiseMmio` + `MmioWhitelist`（4GB未満の4領域は残す） |
 | カーネルの配置位置（slide）が乱数で有効範囲の上端寄りになると、同じ `EXITBS:START` で止まる（126、242で停止、167で起動） | 起動引数で `slide=167` に固定 |
+| USBコントローラ（`1022:151x`）が1番目の割り込み口でしか割り込みを上げず、macOSは転送完了を2番目に振り分けるため、USBが2秒おきにしか反応しない（マウス不動、USBメモリが時間切れで `Still waiting for root device`） | `ItlXhciKick.kext`（[thanhnndev/ga403wm-hackintosh](https://github.com/thanhnndev/ga403wm-hackintosh) v2.1、Clear BSD） |
+| `AC0._PSR` が毎回AMD ALIBで失敗し、ACPIエラーが止まらない | DSDTの `_PSR` を改名し `SSDT-ACPSR` で置き換え |
 | OpenCore 1.0.8 が Zen 5 (family 1Ah) の周波数IDを8bitに切り詰め、FSBを約9.6MHzと誤算する（正しくは100MHz）。カーネルのタイマーが約10倍ずれる | `tools/opencore-zen5-fsb.diff` を当ててソースからビルド |
 | ファームウェアがCPUを `ACPI0007` デバイス (`\_SB.PLTF.C000`〜`C017`) で定義しており、macOSが認識しない | `SSDT-PLUG-ALT`（Processorオブジェクト24個） |
 | AMD_Vanilla は 1Ah を公式サポート外 | パッチ自体はそのまま使用（同じHX 370機での動作報告あり）。コア数は12 (`0x0C`) |
