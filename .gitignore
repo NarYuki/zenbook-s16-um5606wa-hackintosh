@@ -4,3 +4,5 @@ src/
 recovery/
 *.log
 __pycache__/
+# 配布物を展開しただけのもの（post-install/gpu/pkg の tar.gz から再現できる）
+dl/x/strix-point-radeon/

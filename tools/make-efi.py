@@ -160,3 +160,57 @@ c['UEFI']['Quirks'].update(RequestBootVarRouting=True, ReleaseUsbOwnership=False
 c['UEFI']['ReservedMemory'] = []
 plistlib.dump(c, open(f'{OUT}/OC/config.plist', 'wb'), sort_keys=True)
 print('EFI written:', OUT, '| kexts:', len(kadd), '| kernel patches:', len(amd))
+
+# ---- Optional layers: extra config files next to config.plist, selected after install with
+# post-install/switch-config.sh. The kexts are always copied; only these configs load them.
+import copy
+def add_kexts(cfg, items):
+    for src, bundle, comment, minkernel in items:
+        top = bundle.split('/')[0]
+        if not os.path.exists(f'{OUT}/OC/Kexts/{top}'):
+            shutil.copytree(f'{X}/{src}', f'{OUT}/OC/Kexts/{top}', symlinks=True)
+        info = plistlib.load(open(f'{OUT}/OC/Kexts/{bundle}/Contents/Info.plist', 'rb'))
+        exe = info.get('CFBundleExecutable')
+        assert not exe or os.path.exists(f'{OUT}/OC/Kexts/{bundle}/Contents/MacOS/{exe}'), bundle
+        cfg['Kernel']['Add'].append(dict(Arch='x86_64', BundlePath=bundle, Comment=comment, Enabled=True,
+            ExecutablePath=f'Contents/MacOS/{exe}' if exe else '', MaxKernel='', MinKernel=minkernel,
+            PlistPath='Contents/Info.plist'))
+def add_bootargs(cfg, extra):
+    cfg['NVRAM']['Add'][A]['boot-args'] += ' ' + extra
+
+# Wi-Fi + Bluetooth: MediaTek MT7925 (PCI 14c3:7925, BT USB 13d3:3608), thanhnndev/mt7925-macos
+# v2.0-beta.1 / bt-v1.2 (Clear BSD; firmware under LICENCE.mediatek). WPA2/open only, no 6 GHz.
+wifi = copy.deepcopy(c)
+add_kexts(wifi, [
+    ('mt7925/itlmt7925.kext', 'itlmt7925.kext', 'Wi-Fi MT7925 core (must precede Native)', ''),
+    ('mt7925/itlmt7925Native.kext', 'itlmt7925Native.kext', 'Wi-Fi MT7925 native IO80211 front end', '25.0.0'),
+    ('mt7925/MtkBtFw.kext', 'MtkBtFw.kext', 'Bluetooth MT7925 firmware loader', ''),
+    ('BrcmPatchRAM/BlueToolFixup.kext', 'BlueToolFixup.kext', 'Bluetooth: bluetoothd fixups', '21.0.0'),
+    ('mt7925/BtLeDlFix.kext', 'BtLeDlFix.kext', 'Bluetooth LE connect fix (Lilu plugin)', ''),
+])
+# MtkBtFw matches by USB id and then checks the chip id; this machine's id is not in the release.
+ip = f'{OUT}/OC/Kexts/MtkBtFw.kext/Contents/Info.plist'
+info = plistlib.load(open(ip, 'rb'))
+pers = copy.deepcopy(info['IOKitPersonalities']['MtkBtFw'])
+pers.update(idVendor=0x13d3, idProduct=0x3608)
+info['IOKitPersonalities']['MtkBtFw-13d3-3608'] = pers
+plistlib.dump(info, open(ip, 'wb'))
+add_bootargs(wifi, 'itlmt_native=1 itlmt_native_if=1 itlmt_native_dp=1 itlmt_fast=6')
+wifi['NVRAM']['Add'][A].update(bluetoothExternalDongleFailed=bytes(1), bluetoothInternalControllerInfo=bytes(14))
+wifi['NVRAM']['Delete'] = {k: list(v) for k, v in wifi['NVRAM']['Add'].items()}
+plistlib.dump(wifi, open(f'{OUT}/OC/config-wifi.plist', 'wb'), sort_keys=True)
+print('layer: config-wifi.plist | kexts:', len(wifi['Kernel']['Add']))
+
+# GPU: Radeon 890M via Shrewdzl/strix-point-radeon-macos v1.0-preview (PhxBringup 1.0.83).
+# This layer only provides the boot-side prerequisites; the userspace stack is installed on
+# macOS from post-install/gpu. csr 0x87F lets the auxiliary kexts load and the system volume
+# be modified. Kill switches: -strixfboff, -phxfboff, -phxbringupoff (see post-install/README.md).
+gpu = copy.deepcopy(wifi)
+add_kexts(gpu, [
+    ('AMFIPass/AMFIPass.kext', 'AMFIPass.kext', 'AMFI relaxation for the GPU userspace (needs -amfipassbeta on 26)', ''),
+    ('PhxBringup/PhxBringup.kext', 'PhxBringup.kext', 'Radeon 890M bring-up (1002:150E)', ''),
+])
+add_bootargs(gpu, '-amfipassbeta ipc_control_port_options=0 phxdebug=1')
+gpu['NVRAM']['Add'][A]['csr-active-config'] = bytes.fromhex('7F080000')
+plistlib.dump(gpu, open(f'{OUT}/OC/config-gpu.plist', 'wb'), sort_keys=True)
+print('layer: config-gpu.plist | kexts:', len(gpu['Kernel']['Add']))
