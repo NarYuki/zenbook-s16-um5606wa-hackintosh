@@ -147,7 +147,7 @@ A = '7C436110-AB2A-4BBB-A880-FE41995C9F82'; B = '4D1FDA02-38C7-4A6A-9CC6-4BCCA8B
 c['NVRAM']['Add'] = {
     U: {'DefaultBackgroundColor': bytes(4)},
     B: {'revpatch': 'sbvmm,cpuname', 'revcpu': 1, 'revcpuname': 'AMD Ryzen AI 9 HX 370', 'rtc-blacklist': b''},
-    A: {'boot-args': '-v keepsyms=1 debug=0x100 -vi2c-force-polling slide=167 msgbuf=1048576', 'csr-active-config': bytes(4),
+    A: {'boot-args': '-v keepsyms=1 debug=0x100 -vi2c-force-polling slide=167 msgbuf=1048576 -FIOff', 'csr-active-config': bytes(4),
         'prev-lang:kbd': b'', 'run-efi-updater': 'No', 'ForceDisplayRotationInEFI': 0},
 }
 c['NVRAM']['Delete'] = {k: list(v) for k, v in c['NVRAM']['Add'].items()}
