@@ -112,6 +112,9 @@ OpenCoreピッカーで起動引数を足せないので、`config.plist` を基
 
 - ネイティブ版kextは **`24H32`（15.8.1）専用**。他のビルドでは一覧が化ける・カーネルパニックの可能性がある。
   先に `sw_vers -buildVersion` で確認する。インストーラUSBのBaseSystemは `24H232`（15.8.2）
+- `24H232` は確認済み（2026-12-07）: インストーラのカーネルコレクションで mt7925-macos の `collect_native_wifi_abi.py` を実行し、
+  `24H32` のダンプと比較。IO80211/Skywalk のvtable・メソッド一覧・主要関数の命令列がアドレス以外すべて一致。
+  `check_kext_links.py` もリンク不足なし。構造体の完全一致までは証明していない
 - 有効化: `sudo bash post-install/switch-config.sh wifi15` → 再起動 → メニューバーのWi-Fiから接続
 - パニック・起動しない: UEFI Shellで `config-base.plist` を `config.plist` に戻す（上の手順）
 - ネイティブで動かない場合はレガシーモード（Ethernetとして見え、パスワードをkextに平文で書く）。
