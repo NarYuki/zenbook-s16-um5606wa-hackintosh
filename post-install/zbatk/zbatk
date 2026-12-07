@@ -1,6 +1,6 @@
 #!/bin/bash
 # zbatk: Zenbook S16 のファン・性能モード、キーボードの明るさ、充電の上限を変える（/usr/local/bin/zbatk）
-#   zbatk                         今の状態（モード、ファン回転、CPU 温度と消費電力）
+#   zbatk                         今の状態（モード、ファンの生の値、CPU 温度と消費電力）
 #   sudo zbatk mode auto|standard|performance|whisper
 #   sudo zbatk ac standard|performance|whisper       電源につないでいるときの auto の値
 #   sudo zbatk battery standard|performance|whisper  電池のときの auto の値

@@ -4,18 +4,20 @@
 //              書く値: 0 = 標準, 1 = パフォーマンス, 2 = ウィスパー（静音）。読むと最後に書いた値（\_SB.FANF）
 //   0x00050021 KBD_BACKLIGHT            キーボードの明るさ 0..3（書く値は 0x80 | 段階。EC0.SLKB）
 //   0x00120057 RSOC                     充電の上限 %（EC0.SRSC）
-//   0x00110013 / 0x00110014             ファン回転（読む: 下位 16 bit x 100 rpm）
+//   0x00110013 / 0x00110014             ファン（EC0.RTAH / 100。Linux は x100 で rpm とするが、この機種では静かなときに
+//                                       70 前後が出るので rpm ではない。単位が分かるまで生の値を出す）
 // ROG 用の ID（0x00120075 のモード、PPT 電力上限、ファンカーブ、dGPU）はこの BIOS に無いので使わない。
 // WMNB の呼び方（20 バイトの引数バッファ）は thanhnndev/rog-control-macos の AsusWmi と同じ（BSD-3-Clause-Clear）。
 // 操作は root の sysctl だけ（再起動すると消える。起動時の設定は LaunchDaemon zbatk-apply が書く）:
 //   debug.zbatk.mode=0|1|2   debug.zbatk.kbd=0..3   debug.zbatk.charge=20..100
-//   debug.zbatk.status（読むだけ）"mode=<n> kbd=<n> charge=<n> fan1=<rpm> fan2=<rpm>"
+//   debug.zbatk.status（読むだけ）"mode=<n> kbd=<n> charge=<n> fan1raw=<n> fan2raw=<n>"
 #include <IOKit/IOService.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/acpi/IOACPIPlatformDevice.h>
 #include <sys/sysctl.h>
 #include <libkern/libkern.h>
 
+#define INIT 0x54494E49u   // "OS の ATK ドライバがいる"（ATKP = 1）。Linux asus-wmi も最初に送る
 #define DSTS 0x53545344u
 #define DEVS 0x53564544u
 #define ID_MODE   0x00110019u
@@ -65,7 +67,7 @@ static int rpm(uint32_t id)
 {
     uint32_t r = 0;
     if (!gSelf || !gSelf->wmi(DSTS, id, 0, &r) || !(r & 0x00010000)) return -1;
-    return (int)(r & 0xffff) * 100;
+    return (int)(r & 0xffff);
 }
 
 static int sysctl_mode SYSCTL_HANDLER_ARGS
@@ -107,7 +109,7 @@ static int sysctl_status SYSCTL_HANDLER_ARGS
 {
     char s[128]; uint32_t m = 0;
     int mode = (gSelf && gSelf->wmi(DSTS, ID_MODE, 0, &m)) ? (int)(m & 0xff) : -1;
-    snprintf(s, sizeof s, "mode=%d kbd=%d charge=%d fan1=%d fan2=%d", mode, gSelf ? gSelf->kbd : -1,
+    snprintf(s, sizeof s, "mode=%d kbd=%d charge=%d fan1raw=%d fan2raw=%d", mode, gSelf ? gSelf->kbd : -1,
              gSelf ? gSelf->charge : -1, rpm(ID_FAN1), rpm(ID_FAN2));
     return SYSCTL_OUT(req, s, strlen(s) + 1);
 }
@@ -129,6 +131,7 @@ bool ZenbookAtk::start(IOService *provider)
     lock = IOLockAlloc();
     if (!lock) return false;
     uint32_t r = 0;
+    wmi(INIT, 0, 0, &r);
     if (!wmi(DSTS, ID_MODE, 0, &r) || !(r & 0x00070000)) { IOLog("ZenbookAtk: no thermal policy here (%08x)\n", r); return false; }
     gSelf = this;
     sysctl_register_oid(&sysctl__debug_zbatk);
@@ -136,7 +139,7 @@ bool ZenbookAtk::start(IOService *provider)
     sysctl_register_oid(&sysctl__debug_zbatk_kbd);
     sysctl_register_oid(&sysctl__debug_zbatk_charge);
     sysctl_register_oid(&sysctl__debug_zbatk_status);
-    IOLog("ZenbookAtk: up (mode %u, fan1 %d rpm)\n", r & 0xff, rpm(ID_FAN1));
+    IOLog("ZenbookAtk: up (mode %u, fan1 raw %d)\n", r & 0xff, rpm(ID_FAN1));
     registerService();
     return true;
 }

@@ -7,7 +7,8 @@
 #   これを中心に、約 95〜145 pt/in の範囲で 16:10 の「〜相当」を並べる。HiDPI は描く大きさがその 2 倍なので、
 #   上を広げすぎると GPU の仕事（= 電池）が増える。上限はパネル画素数の約 1.8 倍（2880x1800 なら 1920x1200 相当）。
 # 書く場所: /Library/Displays/Contents/Resources/Overrides/DisplayVendorID-<16進>/DisplayProductID-<16進>
-#   （CoreDisplay が読む Apple の仕組み。ドライバに関係なく効く）
+#   （CoreDisplay が読む Apple の仕組み。ただし中間の大きさは、GPU ドライバが拡大縮小（IOFBScalerInfo）を
+#   申告したときだけ出る。今の NMXAMDFB は固定の 1 モードなので、出るのは 2880x1800 と 1440x900 だけ）
 set -euo pipefail
 mode=apply
 case "${1:-}" in --dry-run) mode=dry ;; --remove) mode=remove ;; "") ;; *) echo "不明な引数: $1" >&2; exit 1 ;; esac
