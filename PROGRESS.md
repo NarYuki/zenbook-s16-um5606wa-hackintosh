@@ -8,7 +8,8 @@ PCを初期化する前の引き継ぎ用。手順や設定の説明は [README.
 
 - **実機で復旧環境（BaseSystem、Darwin 25.6.0）が起動する。** シャットダウンも正常。
 - USBメモリ（TransMemory 116GB）をフルインストーラ `Install macOS Tahoe` に作り直し、EFIパーティションに最新のEFIを書き込み済み。
-- **フルインストーラからの起動と、macOSのインストール本体はまだ試していない。** 次にやるのはここ。
+- **フルインストーラ（`Install macOS Tahoe`）も実機で起動する。** 最初は `EXITBS:START` で止まったが、`slide=167` の固定で起動した。
+- **macOSのインストール本体はまだ試していない。** 次にやるのはここ。
 
 ## できたこと
 
@@ -21,6 +22,7 @@ PCを初期化する前の引き継ぎ用。手順や設定の説明は [README.
 | `_OSI` | `SSDT-XOSI` + `_OSI→XOSI` リネーム | 済（読み込み） |
 | AMDカーネルパッチ | AMD_Vanilla（コア数12）+ macOS 26.x用のIOPCIFamily追加パッチ、計26個 | 済 |
 | カーネル引き渡しで停止 | `EXITBS:START` で止まった。4GB超の実行時MMIO領域が原因。`DevirtualiseMmio` + `MmioWhitelist`（4GB未満の4領域） | 済（起動した） |
+| 配置位置による停止 | slideが乱数で上端寄り（126、242）になると `EXITBS:START` で止まる。起動引数で `slide=167` に固定 | 済（インストーラが起動した） |
 | シャットダウン時のパニック | VoodooI2CHIDのセンサーハブ機能が原因。Info.plistから該当personalityを削除 | 済（解消） |
 | SMBIOS | MacBookPro16,2。シリアル等は `tools/smbios.plist` に固定 | — |
 | USB作成 | EFIの書き込みと検証 | 済 |

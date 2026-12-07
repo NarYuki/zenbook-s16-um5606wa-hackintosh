@@ -20,6 +20,7 @@
 | 問題 | 対処 |
 |---|---|
 | 4GB超（`0x880000000`、514MB）の実行時MMIO領域があり、カーネルへの引き渡し（`EXITBS:START`）で止まる | `DevirtualiseMmio` + `MmioWhitelist`（4GB未満の4領域は残す） |
+| カーネルの配置位置（slide）が乱数で有効範囲の上端寄りになると、同じ `EXITBS:START` で止まる（126、242で停止、167で起動） | 起動引数で `slide=167` に固定 |
 | OpenCore 1.0.8 が Zen 5 (family 1Ah) の周波数IDを8bitに切り詰め、FSBを約9.6MHzと誤算する（正しくは100MHz）。カーネルのタイマーが約10倍ずれる | `tools/opencore-zen5-fsb.diff` を当ててソースからビルド |
 | ファームウェアがCPUを `ACPI0007` デバイス (`\_SB.PLTF.C000`〜`C017`) で定義しており、macOSが認識しない | `SSDT-PLUG-ALT`（Processorオブジェクト24個） |
 | AMD_Vanilla は 1Ah を公式サポート外 | パッチ自体はそのまま使用（同じHX 370機での動作報告あり）。コア数は12 (`0x0C`) |
