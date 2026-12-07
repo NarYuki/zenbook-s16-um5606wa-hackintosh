@@ -69,7 +69,8 @@ if [ $dry = 1 ]; then echo "[dry-run] HAL プラグイン（Apple 署名の Appl
 elif [ $act = add ]; then
   X=$(mktemp -d); pkgutil --expand-full "$P/SimpleHDA-HAL-1.0.3.pkg" "$X/p" >/dev/null
   B=$X/p/Payload/Library/Audio/Plug-Ins/SimpleHDA/AppleHDAHALPlugIn.bundle
-  codesign -dv --verbose=2 "$B" 2>&1 | grep -q 'Authority=Apple Root CA' || { echo "HAL プラグインが Apple 署名ではありません" >&2; exit 1; }
+  sig=$(codesign -dv --verbose=2 "$B" 2>&1 || true)   # grep -q に直接つなぐと pipefail で SIGPIPE が失敗になる
+  case "$sig" in *'Authority=Apple Root CA'*) ;; *) echo "HAL プラグインが Apple 署名ではありません" >&2; exit 1 ;; esac
   rm -rf "$HAL"; mkdir -p "$HAL"; ditto "$B" "$HAL/AppleHDAHALPlugIn.bundle"; chown -R root:wheel "$HAL"; rm -rf "$X"
   echo "HAL プラグインを入れました"
 else rm -rf "$HAL"; fi
