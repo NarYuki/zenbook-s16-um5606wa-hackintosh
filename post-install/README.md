@@ -11,6 +11,7 @@ USBのEFIには設定が5つ入っている。起動に使われるのは常に 
 | `config-wifi.plist` | 基本 + Wi-Fi |
 | `config-bt.plist` | 基本 + Wi-Fi + Bluetooth |
 | `config-gpu.plist` | 基本 + Wi-Fi + Bluetooth + GPUの起動側の準備（SIPを大きく緩める） |
+| `config-wifi15.plist` | **Sequoia用**: 基本 + Wi-Fi（mt7925-macos v1.1、ネイティブ版は `24H32` 向け） |
 | `config-s0ix.plist` | 基本 + S0スリープ（`SSDT-S0IDLE`、`StrixS0ix`、`AmdCppc`）。Wi-Fi等とは独立 |
 | `config.plist` | 基本と同じ（USB上も） |
 
@@ -103,3 +104,15 @@ OpenCoreピッカーで起動引数を足せないので、`config.plist` を基
 - `StrixS0ix` はこのカーネルに合わない場合、スリープを止める側に倒れる設計（`kPMCPUAssertion`）
 - 確認: `pmset -g` の `sleep` 可否、`ioreg -l | grep -i S0ix`
 - スリープから戻らなければ電源長押し → 基本設定に戻す
+
+## Sequoia（macOS 15）でのWi-Fi
+
+上の `config-wifi.plist` はTahoe用。Sequoiaでは `config-wifi15.plist` を使う
+（[thanhnndev/mt7925-macos](https://github.com/thanhnndev/mt7925-macos) v1.1、SHA256確認済み）。
+
+- ネイティブ版kextは **`24H32`（15.8.1）専用**。他のビルドでは一覧が化ける・カーネルパニックの可能性がある。
+  先に `sw_vers -buildVersion` で確認する。インストーラUSBのBaseSystemは `24H232`（15.8.2）
+- 有効化: `sudo bash post-install/switch-config.sh wifi15` → 再起動 → メニューバーのWi-Fiから接続
+- パニック・起動しない: UEFI Shellで `config-base.plist` を `config.plist` に戻す（上の手順）
+- ネイティブで動かない場合はレガシーモード（Ethernetとして見え、パスワードをkextに平文で書く）。
+  手順は mt7925-macos の docs/GUIDE.md §5。パスワード入りのkextはコミットしないこと

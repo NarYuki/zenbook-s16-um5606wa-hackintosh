@@ -247,3 +247,21 @@ add_kexts(s0, [
 ])
 plistlib.dump(s0, open(f'{OUT}/OC/config-s0ix.plist', 'wb'), sort_keys=True)
 print('layer: config-s0ix.plist | kexts:', len(s0['Kernel']['Add']))
+
+# Wi-Fi on macOS 15 Sequoia: MT7925 from thanhnndev/mt7925-macos v1.1 (branch sequoia, Clear BSD).
+# The native front end is built for 24H32 (15.8.1) only; MaxKernel keeps both off Tahoe, whose
+# kexts of the same name live in config-wifi.plist. Folders are renamed (-15) so both sets fit.
+w15 = copy.deepcopy(c)
+for src, bundle, comment in (
+        ('mt7925-sequoia/itlmt7925.kext', 'itlmt7925-15.kext', 'Wi-Fi MT7925 core, Sequoia v1.1 (must precede Native)'),
+        ('mt7925-sequoia/itlmt7925Native.kext', 'itlmt7925Native-15.kext', 'Wi-Fi MT7925 native front end, Sequoia 24H32 ABI')):
+    if not os.path.exists(f'{OUT}/OC/Kexts/{bundle}'):
+        shutil.copytree(f'{X}/{src}', f'{OUT}/OC/Kexts/{bundle}', symlinks=True)
+    exe = plistlib.load(open(f'{OUT}/OC/Kexts/{bundle}/Contents/Info.plist', 'rb'))['CFBundleExecutable']
+    assert os.path.exists(f'{OUT}/OC/Kexts/{bundle}/Contents/MacOS/{exe}'), bundle
+    w15['Kernel']['Add'].append(dict(Arch='x86_64', BundlePath=bundle, Comment=comment, Enabled=True,
+        ExecutablePath=f'Contents/MacOS/{exe}', MaxKernel='24.99.99', MinKernel='24.0.0', PlistPath='Contents/Info.plist'))
+add_bootargs(w15, 'itlmt_native=1 itlmt_native_if=1 itlmt_native_dp=1 itlmt_fast=6')
+w15['NVRAM']['Delete'] = {k: list(v) for k, v in w15['NVRAM']['Add'].items()}
+plistlib.dump(w15, open(f'{OUT}/OC/config-wifi15.plist', 'wb'), sort_keys=True)
+print('layer: config-wifi15.plist | kexts:', len(w15['Kernel']['Add']))
