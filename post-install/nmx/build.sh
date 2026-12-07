@@ -69,6 +69,8 @@ X=$S/xkpi; mkdir -p "$X"/{obj,lkobj,srcobj,xnuobj,lklogs,logs,xnulogs,fbroot}
 ln -sfn "$S/fbsd/sys/compat" "$X/fbroot/compat"; ln -sfn "$S/fbsd/sys/contrib" "$X/fbroot/contrib"
 python3 "$X/gen_flags.py" "$S/kpi/drm-kmod" "$X/amd.flags" >/dev/null
 git -C "$S/drm-kmod" checkout -q -- .          # all.sh が毎回パッチを当て直す
+git -C "$W/fork" checkout -q -- gpu-port/xkpi/xnu/nmx_fb.cpp gpu-port/xkpi/override/src/nmx_fb_bridge.c gpu-port/xkpi/bsdcompat/include \
+  && git -C "$W/fork" apply "$HERE/nmx-display.patch"   # 輝度の保存と復元（NVRAM）、HiDPI の拡大縮小モード
 ( cd "$X" && export GPU_SRC=$S AMD_ONLY=1 && ./all.sh 30 | tail -2 && ./rt.sh | tail -1 && ./kext/build.sh "$W/out-gpu" )
 [ ! -e "$X/.nmx-runtime-build-incomplete" ] && [ ! -e "$X/.nmx-driver-build-incomplete" ] || die "NMXGPU のビルドが途中で失敗"
 

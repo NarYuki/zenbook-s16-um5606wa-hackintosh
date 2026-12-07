@@ -1,0 +1,576 @@
+diff --git a/gpu-port/xkpi/bsdcompat/include/nmx_port.h b/gpu-port/xkpi/bsdcompat/include/nmx_port.h
+index 67b40c6..995491c 100644
+--- a/gpu-port/xkpi/bsdcompat/include/nmx_port.h
++++ b/gpu-port/xkpi/bsdcompat/include/nmx_port.h
+@@ -36,6 +36,8 @@ struct nmx_fb_display_info {
+ };
+ int nmx_fb_get_display_info(void *dev, struct nmx_fb_display_info *out);
+ void nmx_fb_close(void *dev);
++/* Zenbook S16 HiDPI: a w x h home buffer shown scaled on the panel (the panel's own size: the native buffer) */
++int nmx_fb_set_size(void *dev, uint32_t w, uint32_t h, struct nmx_fb_info *out);
+ int nmx_fb_power(void *dev, int on);
+ /* hardware cursor on the CRTC's cursor plane (nmx_fb_bridge.c, end of file); NMXAMDFB is the only caller */
+ int nmx_fb_cursor_init(uint32_t *side);
+diff --git a/gpu-port/xkpi/bsdcompat/include/nmxxnu/nmx_port.h b/gpu-port/xkpi/bsdcompat/include/nmxxnu/nmx_port.h
+index 67b40c6..995491c 100644
+--- a/gpu-port/xkpi/bsdcompat/include/nmxxnu/nmx_port.h
++++ b/gpu-port/xkpi/bsdcompat/include/nmxxnu/nmx_port.h
+@@ -36,6 +36,8 @@ struct nmx_fb_display_info {
+ };
+ int nmx_fb_get_display_info(void *dev, struct nmx_fb_display_info *out);
+ void nmx_fb_close(void *dev);
++/* Zenbook S16 HiDPI: a w x h home buffer shown scaled on the panel (the panel's own size: the native buffer) */
++int nmx_fb_set_size(void *dev, uint32_t w, uint32_t h, struct nmx_fb_info *out);
+ int nmx_fb_power(void *dev, int on);
+ /* hardware cursor on the CRTC's cursor plane (nmx_fb_bridge.c, end of file); NMXAMDFB is the only caller */
+ int nmx_fb_cursor_init(uint32_t *side);
+diff --git a/gpu-port/xkpi/override/src/nmx_fb_bridge.c b/gpu-port/xkpi/override/src/nmx_fb_bridge.c
+index d1bf6ad..9096267 100644
+--- a/gpu-port/xkpi/override/src/nmx_fb_bridge.c
++++ b/gpu-port/xkpi/override/src/nmx_fb_bridge.c
+@@ -131,6 +131,7 @@ static struct drm_mode_set *bridge_restrict_to_panel(struct drm_client_dev *clie
+ 
+ /* a monitor plugged or unplugged: probe again and put the panel back on the same buffer */
+ static void cur_rearm(const char *why);     /* hardware cursor (end of file) */
++static void scl_reapply(const char *why);   /* scaled mode (after flip_status) */
+ static void cur_display(int on);
+ 
+ static int bridge_hotplug(struct drm_client_dev *client)
+@@ -148,6 +149,7 @@ static int bridge_hotplug(struct drm_client_dev *client)
+             ms->fb = fb->buffer->fb;
+     mutex_unlock(&client->modeset_mutex);
+     drm_client_modeset_commit(client);
++    scl_reapply("hotplug");                 /* the commit put the native buffer back unscaled */
+     cur_rearm("hotplug");                   /* the commit disabled the cursor plane */
+     return 0;
+ }
+@@ -158,6 +160,7 @@ static void bridge_free(struct nmx_fb *fb);
+ static int bridge_restore(struct drm_client_dev *client)
+ {
+     int e = drm_client_modeset_commit(client);
++    scl_reapply("restore");
+     cur_rearm("restore");                   /* the commit disabled the cursor plane */
+     return e;
+ }
+@@ -355,8 +358,10 @@ int nmx_fb_power(void *dev, int on)
+             if (!on)
+                 cur_display(0);             /* no cursor commits while the CRTC is off */
+             err = -drm_client_modeset_dpms(&fbs[i].fb->client, on ? DRM_MODE_DPMS_ON : DRM_MODE_DPMS_OFF);
+-            if (on)
++            if (on) {
++                scl_reapply("power on");    /* the DPMS commit put the native buffer back unscaled */
+                 cur_display(1);             /* the DPMS commit disabled the cursor plane: re-arm */
++            }
+             nanouptime(&t1);
+             printf("NullMoth display: power %s done err %d in %ld ms\n", on ? "on" : "off", err,
+                    (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000));
+@@ -403,6 +408,7 @@ int nmx_fb_get_display_info(void *dev, struct nmx_fb_display_info *out)
+ #include <drm/drm_modeset_lock.h>
+ #include "drm_crtc_internal.h"
+ #include "amdgpu.h"
++#include <linux/delay.h>
+ 
+ #define FLIP_R_OK          0
+ #define FLIP_R_UNSUPPORTED 0xe00002c7u
+@@ -711,6 +717,23 @@ static inline bool col_transient(int e)
+     return e == -EDEADLK || e == -EBUSY || e == -EINTR || e == -ERESTARTSYS || e == -ENOMEM || e == -EAGAIN;
+ }
+ 
++/*
++ * Zenbook S16 HiDPI: NMXAMDFB offers backing sizes other than the panel's (3456x2160 for "1728x1080" HiDPI, ...).
++ * The buffer on screen may be any of them: every commit takes the whole buffer as the plane source and the whole
++ * panel as its destination, and DC's plane scaler fits one to the other. For the native size both are the same.
++ */
++static void scl_rects(struct drm_plane_state *ps, struct drm_framebuffer *fb)
++{
++    ps->src_x = 0;
++    ps->src_y = 0;
++    ps->src_w = (uint32_t)fb->width << 16;
++    ps->src_h = (uint32_t)fb->height << 16;
++    ps->crtc_x = 0;
++    ps->crtc_y = 0;
++    ps->crtc_w = flip.nfb->info.width;
++    ps->crtc_h = flip.nfb->info.height;
++}
++
+ static uint32_t flip_submit(struct nmx_flipreq *r)
+ {
+     uint32_t h = r->handle;
+@@ -766,6 +789,7 @@ static uint32_t flip_submit(struct nmx_flipreq *r)
+                 goto deadlk;
+             }
+             drm_atomic_set_fb_for_plane(ps, nfbp);
++            scl_rects(ps, nfbp);
+             /* = drm_atomic_set_fence_for_plane (not in this drm-kmod): an existing fence wins. The plane state owns
+              * the reference (drm_atomic_helper_wait_for_fences puts it; state_clear on -EDEADLK too). This tree's
+              * drm_gem_plane_helper_prepare_fb keeps a fence already set, so the commit waits for this one. */
+@@ -837,6 +861,210 @@ deadlk:
+     return FLIP_R_OK;
+ }
+ 
++/* the scaled home buffer (NULL = the native one, nfb->buffer); the one it replaced is freed one switch later, because
++ * NMXAccel's copy path may still be writing it while IOFramebuffer changes the mode */
++static struct scl_buf {
++    struct drm_client_buffer *b;
++    struct iosys_map map;
++    uint64_t gpu, phys, kva, size;
++} scl_cur, scl_old;
++static uint64_t scl_native_gpu;
++static uint32_t scl_wh;                     /* (w << 16) | h of the scaled buffer on screen, 0 = native */
++
++/* hardware cursor: WindowServer places it in buffer pixels, the cursor plane is in panel pixels (amdgpu puts the
++ * cursor on an overlay pipe when its scale differs from the primary plane's, so it is not scaled itself) */
++static void scl_xy(int32_t *x, int32_t *y)
++{
++    uint32_t wh = __atomic_load_n(&scl_wh, __ATOMIC_ACQUIRE);
++
++    if (wh && flip.nfb) {
++        *x = (int32_t)((int64_t)*x * flip.nfb->info.width / (wh >> 16));
++        *y = (int32_t)((int64_t)*y * flip.nfb->info.height / (wh & 0xffff));
++    }
++}
++
++static void scl_free(struct scl_buf *s)
++{
++    if (s->b) {
++        struct amdgpu_bo *bo = gem_to_amdgpu_bo(s->b->gem);
++
++        drm_client_buffer_vunmap(s->b);
++        if (amdgpu_bo_reserve(bo, false) == 0) {
++            amdgpu_bo_unpin(bo);
++            amdgpu_bo_unreserve(bo);
++        }
++        drm_client_framebuffer_delete(s->b);
++    }
++    memset(s, 0, sizeof(*s));
++}
++
++/* one blocking commit of fb on the panel's plane, scaled to the panel */
++static int scl_commit(struct drm_framebuffer *fb)
++{
++    struct drm_modeset_acquire_ctx ctx;
++    struct drm_atomic_state *state;
++    int e = -ENOMEM;
++
++    drm_modeset_acquire_init(&ctx, 0);
++    state = drm_atomic_state_alloc(flip.nfb->client.dev);
++    if (state) {
++        state->acquire_ctx = &ctx;
++        for (;;) {
++            struct drm_plane_state *ps = drm_atomic_get_plane_state(state, flip.plane);
++
++            if (IS_ERR(ps)) {
++                e = PTR_ERR(ps);
++            } else {
++                struct drm_crtc_state *cs = drm_atomic_get_crtc_state(state, flip.crtc);
++
++                drm_atomic_set_fb_for_plane(ps, fb);
++                scl_rects(ps, fb);
++                e = IS_ERR(cs) ? PTR_ERR(cs) : drm_atomic_commit(state);
++            }
++            if (e != -EDEADLK)
++                break;
++            drm_atomic_state_clear(state);
++            drm_modeset_backoff(&ctx);
++        }
++        drm_atomic_state_put(state);
++    }
++    drm_modeset_drop_locks(&ctx);
++    drm_modeset_acquire_fini(&ctx);
++    return e;
++}
++
++static void scl_reapply(const char *why)
++{
++    if (!__atomic_load_n(&flip.inited, __ATOMIC_ACQUIRE) || !scl_cur.b)
++        return;
++    int e = scl_commit(scl_cur.b->fb);
++    FLIP_LOG("NMX scale: %s: %ux%u back on the panel (%d)\n", why, scl_cur.b->fb->width, scl_cur.b->fb->height, e);
++}
++
++/*
++ * NMXAMDFB's setDisplayMode: make a w x h home buffer (contiguous VRAM, as nmx_fb_open's), put it on the panel scaled,
++ * and make it flip handle 0. The panel's own size goes back to nfb->buffer. out: the new buffer (timing unchanged).
++ */
++int nmx_fb_set_size(void *dev, uint32_t w, uint32_t h, struct nmx_fb_info *out)
++{
++    struct nmx_fb *nfb = NULL;
++    struct scl_buf nb = {0};
++    struct drm_client_buffer *b;
++    const char *va;
++    int e, n;
++
++    for (int i = 0; i < MAX_FB; i++)
++        if (fbs[i].dev == dev)
++            nfb = fbs[i].fb;
++    if (!nfb || !out || w < 640 || h < 480 || w > 4096 || h > 4096)
++        return EINVAL;
++    if (!flip_init())
++        return EAGAIN;
++    if (w == nfb->info.width && h == nfb->info.height) {
++        b = nfb->buffer;
++        va = nfb->map.is_iomem ? (const char *)nfb->map.vaddr_iomem : (const char *)nfb->map.vaddr;
++        nb.phys = nfb->info.phys;
++        nb.size = nfb->info.size;
++        nb.gpu = scl_native_gpu ? scl_native_gpu : flip.gpu[0];
++    } else {
++        uint64_t size, base, off;
++
++        b = fb_create_vram(nfb, w, h, DRM_FORMAT_XRGB8888);
++        if (IS_ERR_OR_NULL(b))
++            return ENOMEM;
++        nb.b = b;
++        if ((e = flip_pin(b, &nb.gpu))) {
++            drm_client_framebuffer_delete(b);
++            return EIO;
++        }
++        if (drm_client_buffer_vmap(b, &nb.map)) {
++            struct amdgpu_bo *bo = gem_to_amdgpu_bo(b->gem);
++
++            if (amdgpu_bo_reserve(bo, false) == 0) {
++                amdgpu_bo_unpin(bo);
++                amdgpu_bo_unreserve(bo);
++            }
++            drm_client_framebuffer_delete(b);
++            return EIO;
++        }
++        va = nb.map.is_iomem ? (const char *)nb.map.vaddr_iomem : (const char *)nb.map.vaddr;
++        size = (uint64_t)b->pitch * h;
++        base = nmx_xnu_kva_to_phys(va);
++        for (off = PAGE_SIZE; off < size; off += PAGE_SIZE)
++            if (nmx_xnu_kva_to_phys(va + off) != base + off)
++                break;
++        if (!base || off < size) {
++            printf("NMX scale: %ux%u buffer not contiguous\n", w, h);
++            scl_free(&nb);
++            return EFAULT;
++        }
++        nb.phys = base;
++        nb.size = round_page(size);
++        memset(__DECONST(char *, va), 0, size);
++    }
++    nb.kva = (uint64_t)(uintptr_t)va;
++    if (!scl_native_gpu)
++        scl_native_gpu = flip.gpu[0];       /* first switch: [0] is still the native buffer */
++
++    /* no flip in flight while the home buffer changes; flips meanwhile get "busy" */
++    for (n = 0;; n++) {
++        spin_lock(&flip.lock);
++        flip_refresh();
++        if (flip.pending == FLIP_NONE) {
++            flip.pending = 0;
++            spin_unlock(&flip.lock);
++            break;
++        }
++        spin_unlock(&flip.lock);
++        if (n == 500) {
++            if (nb.b)
++                scl_free(&nb);
++            return EBUSY;
++        }
++        msleep(1);
++    }
++    e = scl_commit(b->fb);
++    spin_lock(&flip.lock);
++    if (!e) {
++        flip.buffer[0] = b;
++        flip.drmfb[0] = b->fb;
++        flip.kva[0] = nb.kva;
++        flip.phys[0] = nb.phys;
++        flip.size[0] = nb.size;
++        flip.pitch[0] = b->pitch;
++        flip.gpu[0] = nb.gpu;
++        flip.cur = 0;
++        flip.gen++;                         /* NMXAccel: the bridge went home */
++    }
++    flip.pending = FLIP_NONE;
++    spin_unlock(&flip.lock);
++    if (e) {
++        printf("NMX scale: %ux%u would not go on the panel (%d)\n", w, h, e);
++        if (nb.b)
++            scl_free(&nb);
++        return e < 0 ? -e : e;
++    }
++    scl_free(&scl_old);                     /* two switches ago: nobody writes it any more */
++    scl_old = scl_cur;
++    if (nb.b)
++        scl_cur = nb;
++    else
++        memset(&scl_cur, 0, sizeof(scl_cur));
++    __atomic_store_n(&scl_wh, nb.b ? (w << 16) | h : 0, __ATOMIC_RELEASE);
++    cur_rearm("scale");                     /* position space changed: commit the cursor again */
++    *out = nfb->info;
++    out->width = w;
++    out->height = h;
++    out->pitch = b->pitch;
++    out->phys = nb.phys;
++    out->size = nb.size;
++    out->kva = nb.kva;
++    out->ok = 1;
++    printf("NMX scale: %ux%u on the %ux%u panel, pitch %u, phys 0x%llx\n", w, h, nfb->info.width, nfb->info.height,
++           b->pitch, (unsigned long long)nb.phys);
++    return 0;
++}
++
+ static uint32_t flip_status(struct nmx_flipreq *r)
+ {
+     ktime_t t = 0;
+@@ -2392,6 +2620,8 @@ int nmx_fb_cursor_apply(const uint32_t *img, uint32_t w, uint32_t h, uint32_t se
+         b = cur.cur;
+     if (!visible)
+         x = y = nmx_cur_hidden_xy(cur.hide);
++    else
++        scl_xy(&x, &y);
+     if (!full && b == cur.cur && k == cur.curk && x == cur.x && y == cur.y) {
+         mutex_unlock(&cur.mtx);
+         return 0;
+diff --git a/gpu-port/xkpi/xnu/nmx_fb.cpp b/gpu-port/xkpi/xnu/nmx_fb.cpp
+index 48bc620..5f10eaa 100644
+--- a/gpu-port/xkpi/xnu/nmx_fb.cpp
++++ b/gpu-port/xkpi/xnu/nmx_fb.cpp
+@@ -10,6 +10,7 @@
+ #include <IOKit/IOLib.h>
+ #include <IOKit/graphics/IOFramebuffer.h>
+ #include <IOKit/IODeviceMemory.h>
++#include <IOKit/IODeviceTreeSupport.h>
+ #include <IOKit/graphics/IODisplay.h>
+ #include <IOKit/ndrvsupport/IOMacOSVideo.h>
+ #include <IOKit/IOCommandGate.h>
+@@ -76,6 +77,53 @@ class NMXFBBacklight : public IODisplayParameterHandler {
+     volatile SInt32 fPending = -1;
+     SInt32 fLevel = 80;
+     UInt32 fWrites = 0, fFailures = 0, fRaw = 0;
++    /* Zenbook S16: the level survives a reboot. amdgpu starts the panel at its default (100 %) and nothing on macOS
++     * restores it, so the level is kept in NVRAM "nmx-backlight" (Apple GUID, one byte, 0..100): written 3 s after the
++     * last change (fSave, so a slider drag is one write) and applied when the handler is created. fSaveRun / quiesce
++     * work as fApplyRun. Boot-arg nmxblsave=0 turns both off. */
++    thread_call_t fSave = nullptr;
++    volatile SInt32 fSaveRun = 0;
++    SInt32 fSaved = -1;
++    bool fPersist = true;
++    static constexpr const char *kNvKey = "nmx-backlight";
++
++    static SInt32 nvLoad() {
++        IORegistryEntry *o = IORegistryEntry::fromPath("/options", gIODTPlane);
++        if (!o) return -1;
++        SInt32 v = -1;
++        OSObject *obj = o->copyProperty(kNvKey);
++        if (OSData *d = OSDynamicCast(OSData, obj))
++            if (d->getLength() == 1) v = *(const UInt8 *)d->getBytesNoCopy();
++        if (obj) obj->release();
++        o->release();
++        return v <= 100 ? v : -1;
++    }
++    static void saveFire(thread_call_param_t p, thread_call_param_t) {
++        NMXFBBacklight *me = (NMXFBBacklight *)p;
++        SInt32 v = me->fLevel;
++        if (v >= 0 && v <= 100 && v != me->fSaved)
++            if (IORegistryEntry *o = IORegistryEntry::fromPath("/options", gIODTPlane)) {
++                UInt8 b = (UInt8)v;
++                if (OSData *d = OSData::withBytes(&b, 1)) {
++                    if (o->setProperty(kNvKey, d)) me->fSaved = v;
++                    d->release();
++                }
++                if (OSData *one = OSData::withBytes("1", 1)) {   // to flash soon (rate limited), not only at shutdown
++                    o->setProperty("IONVRAM-SYNCNOW-PROPERTY", one);
++                    one->release();
++                }
++                o->release();
++            }
++        OSDecrementAtomic(&me->fSaveRun);   // the last access to the handler in this run
++    }
++    void saveSoon() {
++        if (!fPersist || !fSave) return;
++        uint64_t dl;
++        clock_interval_to_deadline(3, kSecondScale, &dl);
++        OSIncrementAtomic(&fSaveRun);
++        if (__atomic_load_n(&fApplyDown, __ATOMIC_SEQ_CST) || thread_call_enter_delayed(fSave, dl))
++            OSDecrementAtomic(&fSaveRun);   // refused, or it replaced a queued run
++    }
+ 
+     static void applyFire(thread_call_param_t p, thread_call_param_t p1) {
+         applyRun(p, p1);
+@@ -89,7 +137,7 @@ class NMXFBBacklight : public IODisplayParameterHandler {
+         unsigned pct = (unsigned)v;
+         int rc = nmx_backlight_percent(1, &pct);
+         bool ok = rc == 0;
+-        if (ok) { me->fLevel = v; me->fWrites++; } else me->fFailures++;
++        if (ok) { me->fLevel = v; me->fWrites++; me->saveSoon(); } else me->fFailures++;
+         if (IOService *fb = me->fFb) {
+             fb->setProperty("Backlight,Writes", me->fWrites, 32);
+             fb->setProperty("Backlight,Failures", me->fFailures, 32);
+@@ -108,6 +156,23 @@ public:
+         if (nmx_backlight_percent(0, &pct) == 0 && pct <= 100) h->fLevel = (SInt32)pct;
+         h->fApply = thread_call_allocate(applyFire, h);
+         if (!h->fApply) { h->release(); return nullptr; }
++        int pv = 1;
++        h->fPersist = !(PE_parse_boot_argn("nmxblsave", &pv, sizeof pv) && pv == 0);
++        if (h->fPersist) {
++            h->fSave = thread_call_allocate(saveFire, h);
++            SInt32 saved = nvLoad();
++            if (saved >= 0) {
++                if (saved < 5) saved = 5;                       // never come up dark
++                h->fSaved = saved;
++                if (saved != h->fLevel) {                       // apply it now; IODisplay gets it from fLevel
++                    h->fLevel = saved;
++                    h->fPending = saved;
++                    OSIncrementAtomic(&h->fApplyRun);
++                    if (thread_call_enter(h->fApply)) OSDecrementAtomic(&h->fApplyRun);
++                }
++                FBLOG("backlight: %d%% from NVRAM (amdgpu started at %u%%)", (int)saved, pct);
++            }
++        }
+         return h;
+     }
+     SInt32 level() const { return fLevel; }
+@@ -124,6 +189,16 @@ public:
+             while (!thread_call_free(fApply)) { thread_call_cancel(fApply); IOSleep(1); }   // not expected
+             fApply = nullptr;
+         }
++        if (fSave) {
++            /* a queued save is run now rather than lost (shutdown, WindowServer gone): the level stays */
++            if (thread_call_cancel(fSave)) saveFire(this, nullptr);   // runs it with the queued run's count, which it drops
++            for (int n = 0; __atomic_load_n(&fSaveRun, __ATOMIC_SEQ_CST); n++) {
++                if (n == 1000) FBLOG("backlight: quiesce still waiting for %d save(s)", (int)fSaveRun);
++                IOSleep(1);
++            }
++            while (!thread_call_free(fSave)) { thread_call_cancel(fSave); IOSleep(1); }
++            fSave = nullptr;
++        }
+     }
+     void free() override { quiesce(); IODisplayParameterHandler::free(); }
+     /* the framebuffer reports no display parameters, so IODisplayParameters may not exist yet, and
+@@ -773,6 +848,7 @@ public:
+         if (!init()) return false;
+         fDev = dev;
+         fInfo = info;
++        scaleSetup();
+         nmx_fb_get_display_info(dev, &fDisplay);
+         if (info.pclk_khz && info.htotal && info.vtotal) {
+             uint64_t mhz = (uint64_t)info.pclk_khz * 1000000ull / ((uint64_t)info.htotal * info.vtotal);   /* milli-Hz */
+@@ -951,16 +1027,45 @@ public:
+     }
+     IODeviceMemory *getVRAMRange() override { return IODeviceMemory::withRange(fInfo.phys, fInfo.size); }
+     const char *getPixelFormats() override { return IO32BitDirectPixels "\0"; }
+-    IOItemCount getDisplayModeCount() override { return 1; }
+-    IOReturn getDisplayModes(IODisplayModeID *modes) override { modes[0] = 1; return kIOReturnSuccess; }
++    /*
++     * Zenbook S16 HiDPI: besides the panel's own size (mode 1), backing sizes the panel shows scaled (DC's plane
++     * scaler, nmx_fb_set_size in the bridge). Each is flagged for HiDPI, so CoreGraphics offers it at half size too:
++     * 3456x2160 -> "1728x1080", ... Only for a 16:10 panel of 2880x1800; boot-arg -nmxnoscale turns them off.
++     */
++    struct ModeSize { uint16_t w, h; };
++    static constexpr ModeSize kScaled[] = {
++        {2304, 1440}, {2560, 1600}, {3024, 1890}, {3200, 2000}, {3360, 2100}, {3456, 2160}, {3600, 2250}, {3840, 2400},
++    };
++    nmx_fb_info fNat = {};              // the panel's own buffer (fInfo is the one on screen)
++    IODisplayModeID fMode = 1;
++    bool fScaleOn = false;
++
++    void scaleSetup() {
++        fNat = fInfo;
++        int dummy = 0;
++        fScaleOn = fInfo.width == 2880 && fInfo.height == 1800 && !PE_parse_boot_argn("-nmxnoscale", &dummy, sizeof dummy);
++    }
++    bool modeSize(IODisplayModeID m, uint32_t &w, uint32_t &h) const {
++        if (m == 1) { w = fNat.width; h = fNat.height; return true; }
++        if (!fScaleOn || m < 2 || m >= 2 + (IODisplayModeID)(sizeof kScaled / sizeof kScaled[0])) return false;
++        w = kScaled[m - 2].w; h = kScaled[m - 2].h;
++        return true;
++    }
++    IOItemCount getDisplayModeCount() override { return fScaleOn ? 1 + sizeof kScaled / sizeof kScaled[0] : 1; }
++    IOReturn getDisplayModes(IODisplayModeID *modes) override {
++        IOItemCount n = getDisplayModeCount();
++        for (IOItemCount i = 0; i < n; i++) modes[i] = 1 + (IODisplayModeID)i;
++        return kIOReturnSuccess;
++    }
+     IOReturn getInformationForDisplayMode(IODisplayModeID mode, IODisplayModeInformation *info) override {
+-        if (mode != 1 || !info) return kIOReturnBadArgument;
++        uint32_t w, h;
++        if (!info || !modeSize(mode, w, h)) return kIOReturnBadArgument;
+         bzero(info, sizeof(*info));
+-        info->nominalWidth = fInfo.width;
+-        info->nominalHeight = fInfo.height;
++        info->nominalWidth = w;
++        info->nominalHeight = h;
+         info->refreshRate = fRefresh16;
+-        info->flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeDefaultFlag |
+-                      kDisplayModeValidForHiResFlag;
++        info->flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeValidForHiResFlag |
++                      (mode == 1 ? kDisplayModeDefaultFlag : 0);
+         info->imageWidth = fDisplay.width_mm <= 65535 ? (UInt16)fDisplay.width_mm : 0;
+         info->imageHeight = fDisplay.height_mm <= 65535 ? (UInt16)fDisplay.height_mm : 0;
+         return kIOReturnSuccess;
+@@ -968,9 +1073,11 @@ public:
+     UInt64 getPixelFormatsForDisplayMode(IODisplayModeID, IOIndex) override { return 0; }
+     IOReturn getPixelInformation(IODisplayModeID mode, IOIndex depth, IOPixelAperture aperture,
+                                  IOPixelInformation *pi) override {
+-        if (mode != 1 || depth != 0 || aperture != kIOFBSystemAperture || !pi) return kIOReturnUnsupportedMode;
++        uint32_t w, h;
++        if (depth != 0 || aperture != kIOFBSystemAperture || !pi || !modeSize(mode, w, h)) return kIOReturnUnsupportedMode;
+         bzero(pi, sizeof(*pi));
+-        pi->bytesPerRow = fInfo.pitch;
++        /* the mode on screen: its buffer's pitch; another: amdgpu's dumb-buffer pitch (64-pixel rows) */
++        pi->bytesPerRow = mode == fMode ? fInfo.pitch : mode == 1 ? fNat.pitch : ((w + 63) & ~63u) * 4;
+         pi->bitsPerPixel = 32;
+         pi->pixelType = kIORGBDirectPixels;
+         pi->componentCount = 3;
+@@ -979,20 +1086,22 @@ public:
+         pi->componentMasks[1] = 0x0000FF00;
+         pi->componentMasks[2] = 0x000000FF;
+         strlcpy(pi->pixelFormat, IO32BitDirectPixels, sizeof(pi->pixelFormat));
+-        pi->activeWidth = fInfo.width;
+-        pi->activeHeight = fInfo.height;
++        pi->activeWidth = w;
++        pi->activeHeight = h;
+         return kIOReturnSuccess;
+     }
+     IOReturn getCurrentDisplayMode(IODisplayModeID *mode, IOIndex *depth) override {
+-        *mode = 1; *depth = 0; return kIOReturnSuccess;
++        *mode = fMode; *depth = 0; return kIOReturnSuccess;
+     }
+     IOReturn getStartupDisplayMode(IODisplayModeID *mode, IOIndex *depth) override { return getCurrentDisplayMode(mode, depth); }
+-    /* without a timing, WindowServer shows the display at 0.00 Hz (seen with NMIntelFB) */
++    /* without a timing, WindowServer shows the display at 0.00 Hz (seen with NMIntelFB). Every mode is the panel's
++     * timing; a scaled one says its source size (horizontalScaled / verticalScaled). */
+     IOReturn getTimingInfoForDisplayMode(IODisplayModeID mode, IOTimingInformation *info) override {
+-        if (mode != 1 || !info) return kIOReturnUnsupportedMode;
++        uint32_t w, h;
++        if (!info || !modeSize(mode, w, h)) return kIOReturnUnsupportedMode;
+         bzero(info, sizeof(*info));
+         info->appleTimingID = kIOTimingIDInvalid;
+-        const nmx_fb_info &t = fInfo;
++        const nmx_fb_info &t = fNat;
+         if (!t.pclk_khz || t.htotal <= t.width || t.vtotal <= t.height) return kIOReturnSuccess;
+         IODetailedTimingInformationV2 &d = info->detailedInfo.v2;
+         d.pixelClock = d.minPixelClock = d.maxPixelClock = (uint64_t)t.pclk_khz * 1000;
+@@ -1005,11 +1114,28 @@ public:
+         d.verticalSyncOffset = t.vsync_start > t.height ? t.vsync_start - t.height : 0;
+         d.verticalSyncPulseWidth = t.vsync_end > t.vsync_start ? t.vsync_end - t.vsync_start : 0;
+         info->flags = kIODetailedTimingValid;
++        if (mode != 1) {
++            d.horizontalScaled = w;
++            d.verticalScaled = h;
++            info->flags |= kIOScalingInfoValid;
++        }
+         return kIOReturnSuccess;
+     }
+     IOReturn setDisplayMode(IODisplayModeID mode, IOIndex depth) override {
+         trace("setDisplayMode", mode, depth);
+-        return (mode == 1 && depth == 0) ? kIOReturnSuccess : kIOReturnUnsupported;
++        uint32_t w, h;
++        if (depth != 0 || !modeSize(mode, w, h)) return kIOReturnUnsupported;
++        if (mode == fMode) return kIOReturnSuccess;
++        nmx_fb_info ni = {};
++        int e = nmx_fb_set_size(fDev, w, h, &ni);
++        if (e || !ni.ok) {
++            FBLOG("mode %d (%ux%u) refused by the bridge (%d)", (int)mode, w, h, e);
++            return kIOReturnNoResources;
++        }
++        fInfo = ni;
++        fMode = mode;
++        FBLOG("mode %d: %ux%u, pitch %u, scaled to the panel", (int)mode, w, h, ni.pitch);
++        return kIOReturnSuccess;
+     }
+     IOItemCount getConnectionCount() override { return 1; }
+     bool hasDDCConnect(IOIndex idx) override { return idx == 0 && fDisplay.edid_size >= 128; }

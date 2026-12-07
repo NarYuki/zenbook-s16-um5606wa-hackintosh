@@ -1,6 +1,8 @@
 # 音声（内蔵スピーカー・マイク・ヘッドホン）: 調査結果と計画
 
-状態 2026-12-07: **未着手（調査と計画のみ）**。macOS Tahoe 26.7.2 では音声デバイスが 1 つも無い（`system_profiler SPAudioDataType` が空）。
+状態 2026-12-07: **手順 1・2 は実装済み、実機では未確認**（`post-install/audio-install.sh`、`post-install/audio/build.sh` +
+`post-install/audio-amp-install.sh`）。手順 3 は未着手。入れる前の macOS Tahoe 26.7.2 では音声デバイスが 1 つも無い
+（`system_profiler SPAudioDataType` が空）。
 
 ## 1. ハードウェア（この機種で確認したもの）
 
