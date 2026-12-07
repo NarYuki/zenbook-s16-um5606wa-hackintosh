@@ -99,6 +99,15 @@ if [ $accel = 1 ]; then
   done
 fi
 
+# ---- zero-copy flip を起動時にオン（--accel のとき）。CPU で画面をコピーする方式（既定）は 2880x1800 で極端に遅い
+FD=/Library/LaunchDaemons/com.zenbook.nmx-flip.plist
+if [ $accel = 1 ]; then
+  run install -m 755 -o root -g wheel "$HERE/nmx/nmx-flip.sh" /Library/NullMoth/nmx-flip.sh
+  run install -m 644 -o root -g wheel "$HERE/nmx/com.zenbook.nmx-flip.plist" $FD
+elif [ -e $FD ]; then
+  run launchctl bootout system $FD 2>/dev/null || true; run rm -f $FD /Library/NullMoth/nmx-flip.sh
+fi
+
 auxkc
 if [ $dry = 0 ]; then
   kmutil inspect -a x86_64 -A /Library/KernelCollections/AuxiliaryKernelExtensions.kc 2>/dev/null \
