@@ -19,6 +19,7 @@
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <CoreAudio/CATapDescription.h>
 #include <dlfcn.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <atomic>
 #include <fstream>
@@ -129,8 +130,19 @@ static void publish_env(Env e)
     g_envGen.store(gen, std::memory_order_release);
 }
 
+// Output capture for acoustic checks (zbmeasure dist): `kill -USR1 <zbdsp>` records the next kCapSecs of what the DSP
+// sends to the speakers, with the host time of its first sample, to ~/Library/Application Support/zbdsp/capture.wav.
+static const int kCapSecs = 30;
+static float *g_cap;
+static size_t g_capWant;
+static std::atomic<size_t> g_capPos{0};
+static std::atomic<int> g_capState{0};   // 0 idle, 1 armed, 2 recording, 3 done
+static uint64_t g_capHost;
+static volatile sig_atomic_t g_capReq;
+static void on_usr1(int) { g_capReq = 1; }
+
 static OSStatus io_proc(AudioObjectID, const AudioTimeStamp *, const AudioBufferList *in, const AudioTimeStamp *,
-                        AudioBufferList *out, const AudioTimeStamp *, void *)
+                        AudioBufferList *out, const AudioTimeStamp *outTime, void *)
 {
     static int seenParams = 0, seenEnv = 0;
     static float scratch[4096 * 2];
@@ -164,6 +176,14 @@ static OSStatus io_proc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
         dst[i * och] = l;
         if (och > 1) dst[i * och + 1] = r;
         peak = std::max(peak, std::max(fabsf(l), fabsf(r)));
+    }
+    int cs = g_capState.load(std::memory_order_acquire);
+    if (cs == 1) { g_capHost = outTime ? outTime->mHostTime : 0; g_capPos.store(0); g_capState.store(cs = 2); }
+    if (cs == 2) {
+        size_t p = g_capPos.load(std::memory_order_relaxed), n = std::min<size_t>(frames, g_capWant - p);
+        for (size_t i = 0; i < n; i++) { g_cap[2 * (p + i)] = dst[i * och]; g_cap[2 * (p + i) + 1] = och > 1 ? dst[i * och + 1] : dst[i * och]; }
+        g_capPos.store(p + n, std::memory_order_relaxed);
+        if (p + n >= g_capWant) g_capState.store(3, std::memory_order_release);
     }
     g_frames.fetch_add(frames, std::memory_order_relaxed);
     int pm = (int)(peak * 1000);
@@ -365,6 +385,9 @@ int main(int argc, char **argv)
         if (!LoadConfig(cfg, params, err)) logf("config: %s (using built-in defaults)", err.c_str());
         if (rin) return render(rin, rout, params);
 
+        g_capWant = (size_t)kCapSecs * 48000;
+        g_cap = (float *)calloc(g_capWant * 2, sizeof(float));
+        signal(SIGUSR1, on_usr1);
         int perm = tcc_audio_capture(true);
         logf("zbdsp: config %s, System Audio Recording %s", cfg.c_str(), perm == 0 ? "granted" : perm == 1 ? "DENIED" : "unknown");
         publish_params(params);
@@ -414,6 +437,23 @@ int main(int argc, char **argv)
                              g_peakMilli.exchange(0) / 1000.0, read_env(out).volumeDb, coil_temp_c(), t.excursionGainDb, t.limiterGainDb, t.thermalGainDb, t.coilTempC[0], t.coilTempC[1]);
                     }
                 }
+            }
+            if (g_capReq && r.tap) { g_capReq = 0; g_capState.store(1, std::memory_order_release); logf("capture: armed (%d s)", kCapSecs); }
+            if (g_capState.load(std::memory_order_acquire) == 3) {
+                std::string base = std::string(getenv("HOME") ?: "") + "/Library/Application Support/zbdsp/capture";
+                std::vector<float> v(g_cap, g_cap + g_capWant * 2);
+                FILE *o = fopen((base + ".wav.tmp").c_str(), "wb");
+                if (o) {
+                    uint32_t rate = 48000, dl = (uint32_t)v.size() * 4, rl = 36 + dl, br = rate * 8, fl = 16; uint16_t pf = 3, nc = 2, ba = 8, bp = 32;
+                    fwrite("RIFF", 1, 4, o); fwrite(&rl, 4, 1, o); fwrite("WAVEfmt ", 1, 8, o); fwrite(&fl, 4, 1, o); fwrite(&pf, 2, 1, o);
+                    fwrite(&nc, 2, 1, o); fwrite(&rate, 4, 1, o); fwrite(&br, 4, 1, o); fwrite(&ba, 2, 1, o); fwrite(&bp, 2, 1, o);
+                    fwrite("data", 1, 4, o); fwrite(&dl, 4, 1, o); fwrite(v.data(), 4, v.size(), o); fclose(o);
+                    rename((base + ".wav.tmp").c_str(), (base + ".wav").c_str());
+                    FILE *h = fopen((base + ".host").c_str(), "w");
+                    if (h) { fprintf(h, "%llu\n", (unsigned long long)g_capHost); fclose(h); }
+                    logf("capture: written %s.wav", base.c_str());
+                }
+                g_capState.store(0);
             }
             usleep(250000);
         }
