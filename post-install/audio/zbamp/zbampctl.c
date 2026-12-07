@@ -20,6 +20,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <time.h>
+#include <signal.h>
+#include <math.h>
 #include "ZenbookAmpProto.h"
 #include "RogAudioSettings.h"
 
@@ -619,17 +621,36 @@ static int amp_cal(uint8_t a, int k, const uint8_t *wmfw, size_t wn)
         fprintf(stderr, "amp 0x%02x: calibration controls not found\n", a);
         return -1;
     }
+    // Safety gate: a wrong calR makes Protect Lite misjudge the coil temperature, so a bad entry is worse than none.
+    // The tuning carries the expected resistance and allowed deviation for this speaker (CAL_R_EXPECTED / CAL_R_DELTA).
+    uint32_t rExp, rDel, vExp = 0, vDel = 0;
+    int haveRange = !ctl_reg(wmfw, wn, &ctx, 0x9f210, "CAL_R_EXPECTED", &rExp) && !ctl_reg(wmfw, wn, &ctx, 0x9f210, "CAL_R_DELTA", &rDel) &&
+                    !r32(a, rExp, &vExp) && !r32(a, rDel, &vDel) && vExp;
+    if (c->status != 1 || c->calR == 0 || c->ambient < -10 || c->ambient > 60 ||
+        (haveRange && (uint32_t)abs((int)c->calR - (int)vExp) > vDel)) {
+        printf("amp 0x%02x: calibration REJECTED (calR %u, expected %u +/- %u, status %u, ambient %d) - keeping firmware defaults\n",
+               a, c->calR, vExp, vDel, c->status, c->ambient);
+        return 0;
+    }
     if ((rc = w32(a, rAmb, (uint32_t)(int32_t)c->ambient)) || (rc = w32(a, rR, c->calR)) || (rc = w32(a, rSt, c->status)) ||
         (rc = w32(a, rSum, (uint32_t)c->calR + 1)) || (rc = mbox(a, MB_REINIT))) return rc;
-    printf("amp 0x%02x: factory calibration applied (calR %u, ambient %d C, status %u, silicon %016llx)\n", a, c->calR,
-           c->ambient, c->status, (unsigned long long)uid);
+    uint32_t back = 0;
+    if (r32(a, rR, &back) || back != c->calR) {   // read back; on mismatch undo (CAL_STATUS 0 = uncalibrated defaults)
+        w32(a, rSt, 0); w32(a, rSum, 0); mbox(a, MB_REINIT);
+        printf("amp 0x%02x: calibration read-back %u != %u - reverted to defaults\n", a, back, c->calR);
+        return -1;
+    }
+    printf("amp 0x%02x: factory calibration applied (calR %u, expected %u +/- %u%s, ambient %d C, silicon %016llx)\n", a, c->calR,
+           vExp, vDel, haveRange ? "" : " - no range in tuning", c->ambient, (unsigned long long)uid);
     return 0;
 }
 
 // coil temperature and excursion estimates (read only)
 static int amp_temps(uint8_t a, const uint8_t *wmfw, size_t wn)
 {
-    static const char *names[] = { "TEMP_COIL_EST", "MAX_TEMP", "CAL_R", "CAL_STATUS", "CAL_AMBIENT", "OVER_EXC_COUNT", "MAX_EXC_BEFO_LIM", "EXC_AFTER_LIM" };
+    static const char *names[] = { "PROTECT_LITE_EN", "TEMP_COIL_EST", "TEMP_COIL_C", "MAX_TEMP", "OVER_TEMP_COUNT", "OVER_EXC_COUNT",
+                                   "ABNORMAL_MUTE", "SHORT_DETECTED", "CAL_R", "CAL_R_SELECTED", "CAL_R_EXPECTED", "CAL_R_DELTA",
+                                   "CAL_STATUS", "CAL_SET_STATUS", "CAL_AMBIENT", "MAX_EXC_BEFO_LIM", "EXC_AFTER_LIM" };
     struct FwCtx ctx;
     int q = g_quiet; g_quiet = 1;
     int rc = read_algs(a, &ctx);
@@ -780,8 +801,88 @@ static int spk_mirror(void)   // 0 nothing to do, 1 changed something, -1 no cod
     return changed;
 }
 
+// ---- emergency stop ------------------------------------------------------------------------------------------------
+// The real protection is Protect Lite inside each amp's DSP (coil temperature + excursion limiting) and the silicon's
+// own short / over-temperature shutdown; neither depends on this daemon or on macOS. The daemon adds a latched backstop:
+// if an amp reports a short, a firmware abnormal-mute, or its DSP stops while audio is routed, all four amps are cut in
+// hardware (DACPCM1 source = zero, not only the DSP's mute) and stay cut, across daemon restarts and reboots, until
+// `zbampctl rearm`. Leaving the daemon (SIGTERM / crash) cuts too; launchd restarts it and bring-up restores.
+#define TRIP_FILE "/var/db/zbamp.tripped"
+enum { R_DACPCM1_INPUT = 0x4C00, DACPCM_DSP1 = 0x36, DACPCM_ZERO = 0x00 };
+static int hard_mute_all(void)
+{
+    int rc = 0;
+    for (int k = 0; k < g_namps; k++) { rc |= w32(g_amps[k], R_DACPCM1_INPUT, DACPCM_ZERO); w32(g_amps[k], R_USER_MUTE, 1); }
+    return rc;
+}
+static int hard_unmute_all(void)
+{
+    int rc = 0;
+    for (int k = 0; k < g_namps; k++) rc |= w32(g_amps[k], R_DACPCM1_INPUT, DACPCM_DSP1);
+    return rc;
+}
+static void trip(const char *why)
+{
+    hard_mute_all();
+    FILE *f = fopen(TRIP_FILE, "w");
+    if (f) { fprintf(f, "%ld %s\n", (long)time(NULL), why); fclose(f); }
+    printf("zbamp: EMERGENCY STOP: %s - all amps cut; `sudo zbampctl rearm` after checking\n", why);
+    fflush(stdout);
+}
+static int tripped(void) { return access(TRIP_FILE, F_OK) == 0; }
+
+struct Guard { uint32_t shortReg, abnReg, protReg, otReg; int ok; uint32_t lastOt, baseSh, baseAb; };
+static struct Guard g_guard[4];
+static void guard_setup(const char *fwdir)
+{
+    uint8_t *w = NULL; size_t wn = 0;
+    if (slurp_path(fwdir, "CS35L56_Rev3.11.16.wmfw", &w, &wn)) return;
+    for (int k = 0; k < g_namps; k++) {
+        struct FwCtx ctx; struct Guard *g = &g_guard[k];
+        int q = g_quiet; g_quiet = 1;
+        g->ok = !read_algs(g_amps[k], &ctx) && !ctl_reg(w, wn, &ctx, 0x90142, "SHORT_DETECTED", &g->shortReg) &&
+                !ctl_reg(w, wn, &ctx, 0x9f21f, "ABNORMAL_MUTE", &g->abnReg) && !ctl_reg(w, wn, &ctx, 0x9f210, "PROTECT_LITE_EN", &g->protReg) &&
+                !ctl_reg(w, wn, &ctx, 0x9f21f, "OVER_TEMP_COUNT", &g->otReg);
+        g_quiet = q;
+        uint32_t pe = 1;
+        g->baseSh = g->baseAb = 0;
+        if (g->ok) { r32(g_amps[k], g->protReg, &pe); r32(g_amps[k], g->otReg, &g->lastOt);
+                     r32(g_amps[k], g->shortReg, &g->baseSh); r32(g_amps[k], g->abnReg, &g->baseAb); }
+        // a flag already set at arming is logged, and only a change trips (an unknown resting value must not silence for good)
+        printf("zbamp: amp 0x%02x guard %s, Protect Lite %s, SHORT_DETECTED %u, ABNORMAL_MUTE %u\n", g_amps[k],
+               g->ok ? "armed" : "UNAVAILABLE", pe ? "on" : "OFF", g->baseSh, g->baseAb);
+    }
+    fflush(stdout);
+    free(w);
+}
+static void guard_check(void)   // state == 2 only
+{
+    for (int k = 0; k < g_namps; k++) {
+        struct Guard *g = &g_guard[k];
+        if (!g->ok) continue;
+        uint32_t sh = 0, ab = 0, ot = 0;
+        char why[96];
+        if (r32(g_amps[k], g->shortReg, &sh) || r32(g_amps[k], g->abnReg, &ab)) continue;
+        if (sh != g->baseSh) { snprintf(why, sizeof why, "amp 0x%02x SHORT_DETECTED %u", g_amps[k], sh); trip(why); return; }
+        if (ab != g->baseAb) { snprintf(why, sizeof why, "amp 0x%02x ABNORMAL_MUTE %u", g_amps[k], ab); trip(why); return; }
+        if (!r32(g_amps[k], g->otReg, &ot) && ot != g->lastOt) {   // firmware limited for heat: log only, it already acted
+            printf("zbamp: amp 0x%02x over-temperature limiting (count %u)\n", g_amps[k], ot); fflush(stdout);
+            g->lastOt = ot;
+        }
+    }
+}
+static void on_exit_signal(int sig)
+{
+    if (g_conn) for (int k = 0; k < g_namps; k++) w32(g_amps[k], R_DACPCM1_INPUT, DACPCM_ZERO);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
 static int amp_daemon(const char *fwdir, int spkid, double volDb, const char *settingsPath)
 {
+    signal(SIGTERM, on_exit_signal); signal(SIGINT, on_exit_signal); signal(SIGSEGV, on_exit_signal);
+    signal(SIGBUS, on_exit_signal); signal(SIGABRT, on_exit_signal);
+    int guarded = 0;
     g_quiet = 1;
     int lastState = -1;
     double appliedVolume = NAN;
@@ -806,6 +907,13 @@ static int amp_daemon(const char *fwdir, int spkid, double volDb, const char *se
                    state, prot[0], asp[0], ps[0], prot[1], asp[1], ps[1]);
             fflush(stdout); lastState = state;
         }
+        if (state == 2 && !guarded) {   // also after a daemon restart (exit cut DACPCM1): route the DSP back unless tripped
+            guard_setup(fwdir); guarded = 1;
+            if (!tripped()) hard_unmute_all();
+        }
+        if (state == 2 && tripped()) { hard_mute_all(); sleep(3); continue; }
+        if (state == 2) guard_check();
+        if (state != 2) guarded = 0;
         if (state == 2 && (appliedVolume != volDb || appliedMute != settings.muted)) {
             int rc = 0;
             for (int k = 0; k < g_namps; k++) {
@@ -833,6 +941,7 @@ static int amp_daemon(const char *fwdir, int spkid, double volDb, const char *se
             int sid = 0;   // no speaker-ID strap on this machine
             g_quiet = 0;
             int rc = amp_up(fwdir, sid, volDb, 0);
+            if (!rc) rc = tripped() ? hard_mute_all() : hard_unmute_all();
             if (!rc && settings.muted)
                 for (int k = 0; k < g_namps; k++) rc |= w32(g_amps[k], R_USER_MUTE, 1);
             appliedVolume = NAN; appliedMute = -1;
@@ -878,6 +987,7 @@ static void usage(void)
         "  up [--vol dB] [--fw DIR] [--spkid 0|1] [--force-fw]\n"
         "                              one shot: firmware if the amps report it missing, register setup, play\n"
         "  play | pause | vol <dB> | mute <0|1>\n"
+        "  trip | rearm                emergency stop (latched, cuts all amps in hardware) / release it\n"
         "  temps [fwdir]               coil temperature / excursion / calibration controls (read only)\n"
         "  cal [fwdir]                 apply the factory calibration from NVRAM now (the daemon does it at bring-up)\n"
         "  --dry parses firmware files offline (fwload only)\n");
@@ -918,6 +1028,12 @@ int main(int argc, char **argv)
         free(w);
         return failed;
     }
+    if (!strcmp(cmd, "rearm")) {
+        if (tripped()) { char b[160] = ""; FILE *f = fopen(TRIP_FILE, "r"); if (f) { fgets(b, sizeof b, f); fclose(f); } printf("was: %s", b); }
+        if (unlink(TRIP_FILE) && tripped()) { perror(TRIP_FILE); return 1; }
+        return hard_unmute_all() ? 1 : 0;
+    }
+    if (!strcmp(cmd, "trip")) { trip("manual (zbampctl trip)"); return 0; }
     if (!strcmp(cmd, "info")) {
         uint8_t d[sizeof(struct SaInfo)]; uint32_t l;
         if (sa_op(kSaOpInfo, 0, 0, 0, 0, 0, NULL, d, sizeof(d), &l)) return 1;

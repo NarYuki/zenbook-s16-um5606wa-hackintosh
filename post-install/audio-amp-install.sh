@@ -50,7 +50,7 @@ for f in "$HERE"/audio/dl/fw/*.wmfw "$HERE"/audio/dl/fw/*.bin; do install -o roo
 /usr/bin/python3 -I -c '
 import plistlib, sys
 plistlib.dump({"Label": sys.argv[2], "ProgramArguments": ["/usr/local/bin/zbampctl", "daemon", "--fw", sys.argv[3], "--vol", sys.argv[4]],
-  "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 30,
+  "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 5,
   "StandardOutPath": "/var/log/zbamp.log", "StandardErrorPath": "/var/log/zbamp.log"}, open(sys.argv[1], "wb"))' "$PL" $LABEL "$FW" "$VOL"
 chown root:wheel "$PL"; chmod 644 "$PL"
 sync
