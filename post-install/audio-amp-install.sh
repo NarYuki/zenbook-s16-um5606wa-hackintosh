@@ -3,13 +3,13 @@
 # EFI に入れ、VoodooI2C の次に読ませる。zbampctl の常駐（LaunchDaemon）が起動時とスリープ復帰時にファームウェアを書き込み、
 # I2S の受け口を設定して再生状態にする。保護のしきい値には触らない。手順 1（audio-install.sh）を先に入れておくこと。
 #   bash post-install/audio/build.sh                      先に作る（sudo 不要）
-#   sudo bash post-install/audio-amp-install.sh [--vol dB]  既定 -20 dB（アンプ側の音量。macOS の音量とは別）
+#   sudo bash post-install/audio-amp-install.sh [--vol dB]  既定 0 dB（アンプ側の音量。macOS の音量とは別）
 #   sudo bash post-install/audio-amp-install.sh --remove
 # 起動後: sudo zbampctl status（4 個の状態）、ログ /var/log/zbamp.log
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; O=$HERE/audio/out
 . "$HERE/esp.sh"
-act=add VOL=-20
+act=add VOL=0
 while [ $# -gt 0 ]; do case "$1" in --vol) VOL=$2; shift ;; --remove) act=remove ;; *) echo "不明な引数: $1" >&2; exit 1 ;; esac; shift; done
 [ "$(id -u)" = 0 ] || { echo "sudo を付けて実行してください" >&2; exit 1; }
 LABEL=com.zenbook.zbamp; PL=/Library/LaunchDaemons/$LABEL.plist; FW=/usr/local/share/zbamp/fw

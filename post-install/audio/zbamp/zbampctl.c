@@ -908,6 +908,15 @@ static int amp_daemon(const char *fwdir, int spkid, double volDb, const char *se
             fflush(stdout); lastState = state;
         }
         if (state == 2 && !guarded) {   // also after a daemon restart (exit cut DACPCM1): route the DSP back unless tripped
+            static int calDone;   // amps already up when the daemon (re)starts: bring-up did not run, calibrate here
+            if (!calDone) {
+                uint8_t *w = NULL; size_t wn = 0;
+                if (!slurp_path(fwdir, "CS35L56_Rev3.11.16.wmfw", &w, &wn)) {
+                    for (int k = 0; k < g_namps; k++) amp_cal(g_amps[k], k, w, wn);
+                    free(w); fflush(stdout);
+                }
+                calDone = 1;
+            }
             guard_setup(fwdir); guarded = 1;
             if (!tripped()) hard_unmute_all();
         }
