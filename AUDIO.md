@@ -81,6 +81,17 @@ GA403 は ALC285 + CS35L56 ×2 で、内蔵スピーカーの音出しまで確�
 - Mac の AppleHDA の DSP（AppleALC レイアウトの SoftwareDSP）も使えるが、パラメータは MacBook Pro のスピーカー向け。
   比較用に作る程度。
 
+## 3.5 実機で分かったこと（2026-12-07）
+- コーデックは ALC294 で確定（`0x10EC0294`、レイアウト 44 で認識）。アンプ 4 個はファームウェア + 機種専用チューニングで再生状態。
+- **こもった音（耳に水が入った感じ）の原因**: スピーカーのピンが 2 本（0x17 と 0x15）あり、レイアウト 44 は 0x17（DAC 0x03）しか
+  使わない。Linux の `ALC294_FIXUP_BASS_SPEAKER_15` と同じく 0x15 も同じ DAC で鳴らすと直った（手で試して確認）。
+  `zbampctl daemon` が 0x15 を 0x17 の写し（電源・接続・ピン制御・EAPD・ミュートと音量）に 0.5 秒ごとに保つ。
+  verb は本家 AppleALC 1.9.8 の ALCUserClientProvider 経由（`audio-install.sh --verbs`。SimpleHDA 内蔵の AppleALC には口が無い）。
+- **48 kHz**: アンプは 48 kHz 前提（GLOBAL_SAMPLE_RATE）。内蔵出力を 48 kHz にした（CoreAudio の設定、ユーザーごとに保存）。
+- **工場校正**: Windows の UEFI 変数 `CirrusSmartAmpCalibrationData` に 4 個分の calR が残っている（約 6290 ×2、約 3640 ×2）。
+  起動時に silicon ID で照合して CAL_AMBIENT / CAL_R / CAL_STATUS / CAL_CHECKSUM に書き、AUDIO_REINIT（Linux cs-amp-lib と同じ）。
+- 温度: `sudo zbampctl temps`（TEMP_COIL_EST、MAX_TEMP、振幅の制御値。読むだけ）。
+
 ## 4. 未確認・注意
 - コーデックが本当に ALC294 か（手順 1 の後に `IOHDACodecVendorID` で確認）。
 - アンプが secured かどうか。

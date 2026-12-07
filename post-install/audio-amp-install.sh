@@ -53,4 +53,9 @@ plistlib.dump({"Label": sys.argv[2], "ProgramArguments": ["/usr/local/bin/zbampc
   "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 30,
   "StandardOutPath": "/var/log/zbamp.log", "StandardErrorPath": "/var/log/zbamp.log"}, open(sys.argv[1], "wb"))' "$PL" $LABEL "$FW" "$VOL"
 chown root:wheel "$PL"; chmod 644 "$PL"
-sync; echo "入れました。再起動してください。起動後: sudo zbampctl status、ログ /var/log/zbamp.log"
+sync
+if kextstat -l -b com.zenbook.ZenbookAmp 2>/dev/null | grep -q ZenbookAmp; then   # kext は動いている: 常駐だけ入れ直せば足りる
+  launchctl bootstrap system "$PL" && echo "入れました（常駐を起動し直しました。再起動は不要）。sudo zbampctl temps、ログ /var/log/zbamp.log"
+else
+  echo "入れました。再起動してください。起動後: sudo zbampctl status、ログ /var/log/zbamp.log"
+fi

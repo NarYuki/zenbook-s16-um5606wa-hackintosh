@@ -518,6 +518,133 @@ static int load_bin(uint8_t a, const uint8_t *d, size_t n, struct FwCtx *ctx, in
 
 // Linux order: shutdown ROM, download, system reset + boot wait, re-apply the register setup (the reset clears it),
 // clear FIRMWARE_MISSING, audio re-init.
+// Register of a named firmware control (wmfw descriptor + live algorithm table). alg 0 = any algorithm.
+static int ctl_reg(const uint8_t *d, size_t n, const struct FwCtx *ctx, uint32_t wantAlg, const char *want, uint32_t *out)
+{
+    if (n < 40 || memcmp(d, "WMFW", 4)) return -1;
+    size_t pos = le32(d + 4);
+    while (pos + 8 <= n) {
+        unsigned type = d[pos + 3];
+        size_t len = le32(d + pos + 4);
+        pos += 8;
+        if (len > n - pos) return -1;
+        const uint8_t *data = d + pos;
+        pos += len;
+        if (type != T_ALG || len < 4) continue;
+        uint32_t id = le32(data);
+        if (wantAlg && id != wantAlg) continue;
+        size_t p = 4;
+        if (fw_string(data, len, &p, 1, NULL, NULL) || fw_string(data, len, &p, 2, NULL, NULL) || len - p < 4) return -1;
+        unsigned count = le32(data + p);
+        p += 4;
+        for (unsigned c = 0; c < count; c++) {
+            if (len - p < 8) return -1;
+            unsigned offset = le16(data + p), mem = le16(data + p + 2);
+            size_t size = le32(data + p + 4);
+            p += 8;
+            if (size > len - p) return -1;
+            size_t end = p + size, nameLen;
+            const uint8_t *name;
+            if (fw_string(data, end, &p, 1, &name, &nameLen)) return -1;
+            p = end;
+            if (nameLen != strlen(want) || memcmp(name, want, nameLen) || (mem != T_ADSP2_XM && mem != T_ADSP2_YM)) continue;
+            for (int k = 0; k < ctx->nalgs; k++) {
+                if (ctx->algs[k].id != id) continue;
+                uint32_t base = mem == T_ADSP2_XM ? BASE_XM_UNPACKED24 : BASE_YM_UNPACKED24;
+                *out = region_to_reg(mem, base, (mem == T_ADSP2_XM ? ctx->algs[k].xm : ctx->algs[k].ym) + offset);
+                return 0;
+            }
+        }
+    }
+    return -1;
+}
+
+// ---- factory calibration (Windows' CirrusSmartAmpCalibrationData UEFI variable), as Linux cs-amp-lib -------------
+// Each entry: calTarget (u64 silicon ID), calTime (u64), calAmbient (s8, deg C), calStatus (u8), calR (u16). Without it
+// Protect Lite runs on a default voice-coil resistance: wrong coil temperature estimate and more limiting than needed.
+#pragma pack(push, 1)
+struct CalEntry { uint32_t target[2], time[2]; int8_t ambient; uint8_t status; uint16_t calR; };
+#pragma pack(pop)
+static int cal_load(struct CalEntry *out, int max)
+{
+    io_registry_entry_t opt = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/options");
+    if (!opt) return 0;
+    CFTypeRef v = IORegistryEntryCreateCFProperty(opt, CFSTR("02F9AF02-7734-4233-B43D-93FE5AA35DB3:CirrusSmartAmpCalibrationData"),
+                                                  kCFAllocatorDefault, 0);
+    if (!v) v = IORegistryEntryCreateCFProperty(opt, CFSTR("02f9af02-7734-4233-b43d-93fe5aa35db3:CirrusSmartAmpCalibrationData"),
+                                                kCFAllocatorDefault, 0);
+    IOObjectRelease(opt);
+    if (!v || CFGetTypeID(v) != CFDataGetTypeID()) { if (v) CFRelease(v); return 0; }
+    const uint8_t *b = CFDataGetBytePtr(v);
+    size_t n = (size_t)CFDataGetLength(v);
+    int count = 0;
+    if (n >= 8) {
+        uint32_t cnt = le32(b + 4);
+        for (uint32_t i = 0; i < cnt && count < max && 8 + (i + 1) * sizeof(struct CalEntry) <= n; i++)
+            memcpy(&out[count++], b + 8 + i * sizeof(struct CalEntry), sizeof(struct CalEntry));
+    }
+    CFRelease(v);
+    return count;
+}
+static uint64_t amp_uid(uint8_t a)   // cs35l56_read_silicon_uid: OTP_MEM_53..55 as struct cs35l56_pte
+{
+    uint8_t p[12];
+    if (rblock(a, 0x00300D4, p, sizeof p)) return 0;
+    // pte: x, wafer_id, pte[2], lot[3], y, unused[3], dvs
+    uint64_t hi = (uint32_t)p[6] | ((uint32_t)p[5] << 8) | ((uint32_t)p[4] << 16);
+    uint32_t lo = (uint32_t)p[0] | ((uint32_t)p[7] << 8) | ((uint32_t)p[1] << 16) | ((uint32_t)p[11] << 24);
+    return (hi << 32) | lo;
+}
+// write CAL_AMBIENT / CAL_R / CAL_STATUS / CAL_CHECKSUM (alg 0x9f210, YM) for amp index k, then AUDIO_REINIT
+static int amp_cal(uint8_t a, int k, const uint8_t *wmfw, size_t wn)
+{
+    struct CalEntry e[8];
+    int n = cal_load(e, 8);
+    if (!n) { printf("amp 0x%02x: no factory calibration in NVRAM\n", a); return 0; }
+    uint64_t uid = amp_uid(a);
+    const struct CalEntry *c = NULL;
+    for (int i = 0; i < n && uid; i++) {
+        uint64_t t = ((uint64_t)e[i].target[1] << 32) | e[i].target[0];
+        if ((e[i].time[0] || e[i].time[1]) && t == uid) c = &e[i];
+    }
+    if (!c && k < n && (e[k].time[0] || e[k].time[1]) && !e[k].target[0] && !e[k].target[1]) c = &e[k];
+    if (!c) { printf("amp 0x%02x: no calibration entry for silicon ID %016llx\n", a, (unsigned long long)uid); return 0; }
+    struct FwCtx ctx;
+    uint32_t rAmb, rR, rSt, rSum;
+    int q = g_quiet; g_quiet = 1;
+    int rc = read_algs(a, &ctx);
+    g_quiet = q;
+    if (rc || ctl_reg(wmfw, wn, &ctx, 0x9f210, "CAL_AMBIENT", &rAmb) || ctl_reg(wmfw, wn, &ctx, 0x9f210, "CAL_R", &rR) ||
+        ctl_reg(wmfw, wn, &ctx, 0x9f210, "CAL_STATUS", &rSt) || ctl_reg(wmfw, wn, &ctx, 0x9f210, "CAL_CHECKSUM", &rSum)) {
+        fprintf(stderr, "amp 0x%02x: calibration controls not found\n", a);
+        return -1;
+    }
+    if ((rc = w32(a, rAmb, (uint32_t)(int32_t)c->ambient)) || (rc = w32(a, rR, c->calR)) || (rc = w32(a, rSt, c->status)) ||
+        (rc = w32(a, rSum, (uint32_t)c->calR + 1)) || (rc = mbox(a, MB_REINIT))) return rc;
+    printf("amp 0x%02x: factory calibration applied (calR %u, ambient %d C, status %u, silicon %016llx)\n", a, c->calR,
+           c->ambient, c->status, (unsigned long long)uid);
+    return 0;
+}
+
+// coil temperature and excursion estimates (read only)
+static int amp_temps(uint8_t a, const uint8_t *wmfw, size_t wn)
+{
+    static const char *names[] = { "TEMP_COIL_EST", "MAX_TEMP", "CAL_R", "CAL_STATUS", "CAL_AMBIENT", "OVER_EXC_COUNT", "MAX_EXC_BEFO_LIM", "EXC_AFTER_LIM" };
+    struct FwCtx ctx;
+    int q = g_quiet; g_quiet = 1;
+    int rc = read_algs(a, &ctx);
+    g_quiet = q;
+    if (rc) return rc;
+    printf("amp 0x%02x:", a);
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+        uint32_t reg, v;
+        if (ctl_reg(wmfw, wn, &ctx, 0, names[i], &reg) || r32(a, reg, &v)) continue;
+        printf(" %s=%u", names[i], v);
+    }
+    printf("\n");
+    return 0;
+}
+
 static int amp_fwload(uint8_t a, const uint8_t *wmfw, size_t wn, const uint8_t *bin, size_t bn, double volDb)
 {
     int rc, writes = 0, skipped = 0;
@@ -590,6 +717,8 @@ static int amp_up(const char *fwdir, int spkid, double volDb, int forceFw)
             fprintf(stderr, "amp 0x%02x: init failed (%d)\n", a, rc);
             return 1;
         }
+        uint8_t *w = NULL; size_t wn = 0;
+        if (!slurp_path(fwdir, "CS35L56_Rev3.11.16.wmfw", &w, &wn)) { amp_cal(a, k, w, wn); free(w); }   // not fatal, as Linux
     }
     for (int k = 0; k < g_namps; k++)
         if (amp_play(g_amps[k], 0)) { fprintf(stderr, "amp 0x%02x: play failed\n", g_amps[k]); return 1; }   // TX off: four amps would share slots
@@ -598,6 +727,59 @@ static int amp_up(const char *fwdir, int spkid, double volDb, int forceFw)
 
 
 // Keep the amps up across boot, sleep / wake and amp resets. Runs forever; the LaunchDaemon starts it at boot.
+// ---- ALC294: the second speaker pin -----------------------------------------------------------------------------
+// The speakers have two codec pins: 0x17 (driven by AppleHDA through AppleALC layout 44) and 0x15, the one Linux's
+// ALC294_FIXUP_BASS_SPEAKER_15 wires to DAC 0x02/0x03 for this SSID. With 0x15 left off the amps get only half of what
+// the tuning expects and the speakers sound hollow ("water in the ear"). AppleHDA does not know 0x15, so the daemon
+// keeps it a copy of 0x17: connection = 0x17's DAC, and power, pin control, EAPD and output amp (mute + gain) mirrored,
+// so headphones and mute still silence both. Verbs go through upstream AppleALC's ALCUserClientProvider
+// (alcverbs=1; audio-install.sh --verbs). Tested by hand 2026-12-07: hollow sound gone.
+static io_connect_t g_hda = MACH_PORT_NULL;
+static int hda_open(void)
+{
+    io_iterator_t it;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("ALCUserClientProvider"), &it) != KERN_SUCCESS) return -1;
+    io_service_t sv;
+    while ((sv = IOIteratorNext(it))) {
+        io_registry_entry_t codec = MACH_PORT_NULL;
+        uint32_t vid = 0;
+        if (IORegistryEntryGetParentEntry(sv, kIOServicePlane, &codec) == KERN_SUCCESS) {
+            CFTypeRef v = IORegistryEntryCreateCFProperty(codec, CFSTR("IOHDACodecVendorID"), kCFAllocatorDefault, 0);
+            if (v) { CFNumberGetValue((CFNumberRef)v, kCFNumberSInt32Type, &vid); CFRelease(v); }
+            IOObjectRelease(codec);
+        }
+        if (vid == 0x10EC0294 && IOServiceOpen(sv, mach_task_self(), 0, &g_hda) == KERN_SUCCESS) { IOObjectRelease(sv); break; }
+        IOObjectRelease(sv);
+    }
+    IOObjectRelease(it);
+    return g_hda ? 0 : -1;
+}
+// verb: 12-bit (0xF07) or 4-bit as 0xn00 (0x300 = set amp); returns -1 on failure
+static int64_t hda(uint16_t nid, uint16_t verb, uint16_t param)
+{
+    if (!g_hda && hda_open()) return -1;
+    uint64_t in[3] = { nid, (verb & 0xff) ? verb : (uint16_t)(verb >> 8), param }, out = 0;
+    uint32_t n = 1;
+    if (IOConnectCallScalarMethod(g_hda, 0, in, 3, &out, &n) != KERN_SUCCESS) { IOServiceClose(g_hda); g_hda = MACH_PORT_NULL; return -1; }
+    return (int64_t)(uint32_t)out;
+}
+static int spk_mirror(void)   // 0 nothing to do, 1 changed something, -1 no codec access
+{
+    int64_t sel = hda(0x17, 0xF01, 0), pw = hda(0x17, 0xF05, 0), ctl = hda(0x17, 0xF07, 0), eapd = hda(0x17, 0xF0C, 0);
+    int64_t al = hda(0x17, 0xB00, 0xA000), ar = hda(0x17, 0xB00, 0x8000);
+    if (sel < 0 || pw < 0 || ctl < 0 || eapd < 0 || al < 0 || ar < 0) return -1;
+    static const uint8_t dacs[3] = { 0x02, 0x03, 0x06 };   // 0x17 and 0x15 share this connection list
+    uint8_t dac = dacs[sel < 3 ? sel : 1];
+    int changed = 0;
+    if ((hda(0x15, 0xF05, 0) & 0xF) != (pw & 0xF)) { hda(0x15, 0x705, pw & 0xF); changed = 1; }
+    if (hda(0x15, 0xF01, 0) != (dac == 0x02 ? 0 : dac == 0x03 ? 1 : 2)) { hda(0x15, 0x701, dac == 0x02 ? 0 : dac == 0x03 ? 1 : 2); changed = 1; }
+    if (hda(0x15, 0xF0C, 0) != eapd) { hda(0x15, 0x70C, eapd & 0xFF); changed = 1; }
+    if (hda(0x15, 0xB00, 0xA000) != al) { hda(0x15, 0x300, 0xA000 | (al & 0xFF)); changed = 1; }
+    if (hda(0x15, 0xB00, 0x8000) != ar) { hda(0x15, 0x300, 0x9000 | (ar & 0xFF)); changed = 1; }
+    if (hda(0x15, 0xF07, 0) != ctl) { hda(0x15, 0x707, ctl & 0xFF); changed = 1; }   // last: on only once routed
+    return changed;
+}
+
 static int amp_daemon(const char *fwdir, int spkid, double volDb, const char *settingsPath)
 {
     g_quiet = 1;
@@ -661,7 +843,16 @@ static int amp_daemon(const char *fwdir, int spkid, double volDb, const char *se
             lastState = -1;
             continue;
         }
-        sleep(3);
+        for (int t = 0; t < 6; t++) {   // 3 s between amp checks; the second speaker pin follows 0x17 every 0.5 s
+            static int lastMirror = 2;
+            int m = spk_mirror();
+            if ((m < 0) != (lastMirror < 0)) {
+                printf("zbamp: codec pin 0x15 %s\n", m < 0 ? "not reachable (upstream AppleALC + alcverbs=1 needed)" : "follows 0x17");
+                fflush(stdout);
+            }
+            lastMirror = m;
+            usleep(500000);
+        }
     }
 }
 
@@ -687,6 +878,8 @@ static void usage(void)
         "  up [--vol dB] [--fw DIR] [--spkid 0|1] [--force-fw]\n"
         "                              one shot: firmware if the amps report it missing, register setup, play\n"
         "  play | pause | vol <dB> | mute <0|1>\n"
+        "  temps [fwdir]               coil temperature / excursion / calibration controls (read only)\n"
+        "  cal [fwdir]                 apply the factory calibration from NVRAM now (the daemon does it at bring-up)\n"
         "  --dry parses firmware files offline (fwload only)\n");
 }
 
@@ -715,6 +908,16 @@ int main(int argc, char **argv)
         return failed;
     }
 
+    if (!strcmp(cmd, "temps") || !strcmp(cmd, "cal")) {
+        const char *dir = i < argc ? argv[i] : "/usr/local/share/zbamp/fw";
+        uint8_t *w = NULL; size_t wn = 0;
+        if (slurp_path(dir, "CS35L56_Rev3.11.16.wmfw", &w, &wn)) return 1;
+        int failed = 0;
+        for (int k = 0; k < g_namps; k++)
+            if (!strcmp(cmd, "cal") ? amp_cal(g_amps[k], g_amps[k] - 0x30, w, wn) : amp_temps(g_amps[k], w, wn)) failed = 1;
+        free(w);
+        return failed;
+    }
     if (!strcmp(cmd, "info")) {
         uint8_t d[sizeof(struct SaInfo)]; uint32_t l;
         if (sa_op(kSaOpInfo, 0, 0, 0, 0, 0, NULL, d, sizeof(d), &l)) return 1;
