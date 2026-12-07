@@ -3,7 +3,7 @@
 macOSのインストールが終わり、素の設定（`config.plist`）で起動が安定してから進める。
 **ここから先は実機で一度も試していない。** 1段ずつ有効にして、動かなければ戻す。
 
-USBのEFIには設定が5つ入っている。起動に使われるのは常に `config.plist` で、他はその候補。
+EFIには設定が9つ入っている。起動に使われるのは常に `config.plist` で、他はその候補。
 
 | ファイル | 内容 |
 |---|---|
@@ -11,6 +11,8 @@ USBのEFIには設定が5つ入っている。起動に使われるのは常に 
 | `config-wifi.plist` | 基本 + Wi-Fi |
 | `config-bt.plist` | 基本 + Wi-Fi + Bluetooth |
 | `config-gpu.plist` | 基本 + Wi-Fi + Bluetooth + GPUの起動側の準備（SIPを大きく緩める） |
+| `config-nogpu.plist` | `config-gpu` からGPUドライバだけ抜いたもの（`PhxBringup` 無効・無効化スイッチ全部・SIPは `0x87F` のまま）。GPUで画面が出ないときの逃げ道 |
+| `config-nmx.plist` | 基本 + Wi-Fi + Bluetooth + GPU（NMXGPU 版、`nmxamd=1`、SIP `0x87F`、AMFI 緩和）。下の「GPU（NMXGPU 版）」 |
 | `config-wifi15.plist` | **Sequoia用**: 基本 + Wi-Fi（mt7925-macos v1.1、ネイティブ版は `24H32` 向け） |
 | `config-s0ix.plist` | 基本 + S0スリープ（`SSDT-S0IDLE`、`StrixS0ix`、`AmdCppc`）。Wi-Fi等とは独立 |
 | `config.plist` | 基本と同じ（USB上も） |
@@ -25,12 +27,17 @@ udisksctl mount -b /dev/sdX1 && cp /run/media/$USER/EFI/EFI/OC/config-base.plist
 
 ```bash
 sudo bash post-install/switch-config.sh          # 今の状態を表示
-sudo bash post-install/switch-config.sh bt       # config-bt.plist を有効に（wifi / bt / gpu / s0ix / base）
+sudo bash post-install/switch-config.sh bt       # config-bt.plist を有効に（wifi / bt / gpu / nogpu / nmx / s0ix / wifi15 / base）
 sudo bash post-install/switch-config.sh base     # 基本に戻す
+sudo bash post-install/switch-config.sh --all bt # USBのEFIも含めて切り替える
 ```
+
+書き換えるのは**今起動に使ったEFIだけ**（OpenCoreがNVRAMに残す `boot-path` で判断。古いEFIで分からないときは内蔵ディスクのEFI）。
+USBのEFIは `--all` を付けたときだけ変わる。
 
 起動しなくなったら、OpenCoreピッカーでスペースキー → `UEFI Shell` から
 `cp fs0:\EFI\OC\config-base.plist fs0:\EFI\OC\config.plist`（`fs0:` はEFIパーティション。`map` で確認）。
+GPUで画面が出ない場合は、ピッカーの `No GPU` 項目で `config-nogpu` に切り替えられる（下の「GPU」参照）。
 
 ## 1. Wi-Fi / Bluetooth（MT7925）
 
@@ -41,6 +48,11 @@ sudo bash post-install/switch-config.sh base     # 基本に戻す
 
 知っておくこと:
 
+- 起動引数 `itlmt_m1=0` は必須（全Wi-Fi設定に入れてある）。これが無いとコアkextがファームウェアを読み込まず、
+  Wi-Fiポートは出るが `ioreg -rc itlmt7925 -d1 | grep wifi-state` が `"off"` のままでスキャンしても何も出ない
+  （v1.1 / v2.0-beta.1 とも `itlmt7925.cpp` の `runM1` 判定。上流のGUIDE.mdの起動引数には書かれていない）
+- Tahoe用（`config-wifi` / `bt` / `gpu` / `nogpu`）は v2.0-beta.1、Sequoia用（`config-wifi15`）は v1.1。
+  Tahoeで `config-wifi15` を使うとkextが読み込まれない（MaxKernel 24.99.99）
 - 対応はWPA2とオープンのみ。WPA3専用、802.1X、6GHzは不可（Wi-Fi 7としては動かない）
 - ネイティブ用kextはmacOSのビルドを確認し、合わなければ読み込みをやめる（パニックはしない設計）。
   実績があるのは `25G241` と `25G332` だけ。**このUSBのインストーラは `25G342`（26.7.3）で、実績のないビルド。**確認: `ioreg -l | grep itlmt-native-abi`
@@ -57,41 +69,92 @@ sudo bash post-install/switch-config.sh base     # 基本に戻す
 thanhnndev版（890Mで実績あり）を選ばなかった理由: ビルド済みの配布がなく、macOS上で5つの部品をソースからビルドし、
 NVIDIA前提のスクリプトを書き換える必要がある。Linuxからは準備できない。
 
-手順:
+手順（macOS 26 Tahoe）:
 
-1. `sudo bash post-install/switch-config.sh gpu` → 再起動（`PhxBringup.kext`、`AMFIPass.kext`、`phxdebug=1`、SIP `0x87F`）
-2. 配布物を展開して状態を見る（何も変更しない）
+1. `sudo bash post-install/switch-config.sh gpu` → 再起動（`PhxBringup.kext`、`AMFIPass.kext`、`phxdebug=1`、SIP `0x87F`）。
+   この時点ではまだ起動側の準備だけで、表示は今まで通り
+2. 何をするか確認（何も変えない）
    ```bash
-   cd post-install/gpu/pkg && tar xzf strix-point-radeon-macos-v1.0-preview.tar.gz
-   cd strix-point-radeon-macos-release-pkg
-   ./install.sh status
-   sudo ./install.sh install --pkg-root . --offline-fw ../amdgpu-fw-20260916 --dry-run
+   sudo bash post-install/gpu-install.sh --dry-run
    ```
-3. **ここで止めて、出力を確認する。** 下の「未解決」を片付けてから本番の `install` に進む。
+3. 入れる → 再起動
+   ```bash
+   sudo bash post-install/gpu-install.sh
+   ```
+   「システム拡張機能がブロックされました」と出たら、システム設定 → プライバシーとセキュリティで許可してもう一度再起動。
 
-### 未解決（macOS上でないと解決できない）
+`gpu-install.sh` がやること: 起動状態の確認（`PhxBringup`・`phxdebug=1`・SIP緩和）→ 配布物のSHA256確認 →
+`/Users/Shared/strix-gpu-pkg` に展開 → 上流の `install.sh install --offline-fw`（同梱のファームウェアを使い、ネットから取らない）。
 
-- **システムボリュームへの書き込み**: インストーラは
-  `/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/PhxGPU/` に直接コピーする。
-  Tahoeのシステムボリュームは封印された読み取り専用スナップショットなので、そのままでは失敗する見込み。
-  配布元の文書に手順は無い。システムボリュームを書き込み可能でマウントしてコピーし、新しいスナップショットを
-  blessする作業が必要になる。
-- `install.sh` は `/usr/bin/python3` を使う。素のmacOSではコマンドラインツールの導入が必要（ネットワーク要）。
+**システムボリュームの封印は変わらない。** `PhxGPU` を置く `/System/Library/CoreServices/CoreTypes.bundle/Contents/Library` は
+Apple純正のfirmlink（`/usr/share/firmlinks`）で、実体はデータボリュームにある。書き込みに要るのはSIPの緩和（`restricted` フラグ）だけ。
+そのため、GPUを入れた後でも他の設定（`base` / `wifi` / `bt`）で起動できる（GPUの部品は読み込まれないだけ）。
+
+配布物そのままでは macOS 26.7（`25G332`）で入らないので、`gpu-install.sh` が2か所直してから実行する:
+
+- `kmutil` のオプション名: 上流は `--aux-path` を使うが、26.7 の `kmutil` は `--auxiliary-path` しか受け付けない（`Unknown option '--aux-path'`）
+- `StrixAMDFB.kext` の差し替え: 配布物のバイナリはカーネルに無い `___chkstk_darwin` を参照していて、`kmutil` が
+  `Has weak references but does not test for them` で拒否する（入れても呼ばれた時点でパニック）。
+  上流の同じタグのソースを `-fno-stack-check` だけ足してビルドしたもの（`gpu/fixed/StrixAMDFB.kext`）を使う。
+  作り直すには `bash post-install/gpu/build-strixamdfb.sh`（ソースはSHA256固定。公開シンボル・Info.plistは配布物と同じ）
+
+### 外す
+
+```bash
+sudo bash post-install/gpu-remove.sh --dry-run   # 何をするか表示だけ
+sudo bash post-install/gpu-remove.sh             # macOS側とEFI側の両方から外す → 再起動
+sudo bash post-install/gpu-remove.sh --efi-only  # EFI側だけ（macOS側に何も入れていないとき）
+```
+
+- macOS側: 上流のアンインストーラを実行（kext・デーモン・`/Users/Shared/gpu`・`PhxGPU` などはゴミ箱へ移動、`nvram phxfb-boot` 削除、AuxKC再構築）
+- EFI側（今起動に使ったEFIだけ）: `config.plist` がGPU入りなら `config-bt.plist`（Wi-Fi + Bluetooth、SIP有効）に切り替え、
+  `PhxBringup.kext`・`AMFIPass.kext`・`config-gpu.plist`・`config-nogpu.plist`・`Tools/NoGpu` を `EFI/OC/removed-gpu-<日時>/` へ移す（消さない）
+- もう一度入れるときは `tools/make-efi.py` で作り直したEFIを入れるか、`removed-gpu-<日時>/` から元の場所へ戻す
+
+### 画面が出なくなったとき（GPUドライバ抜きで起動）
+
+電源長押しで切ってから、OpenCoreピッカーで **`No GPU (switch config + reboot)`** を選ぶ（スペースキー不要で並んでいる）。
+起動したEFIの `config.plist` が `config-nogpu.plist` に置き換わり（前の設定は `config-prev.plist`）、5秒後に再起動する。
+カウントダウン中に Esc を押すと何も変えずに普通のシェルになる。この項目は `config-gpu` のときだけピッカーに出る。
+
+`config-nogpu` はGPU関係を全部止める: `PhxBringup.kext` を無効にし、起動引数に
+`-phxbringupoff -phxacceloff -phxfboff -strixfboff`（macOS側に入れた `PhxAccel` / `StrixAMDFB` も止める）。
+SIPは `0x87F` のまま（`gpu` に戻すときにSIPの切り替えが要らない）。Wi-Fi / Bluetoothはそのまま使える。
+
+起動したら、直して `sudo bash post-install/switch-config.sh gpu` で戻すか、`sudo bash post-install/gpu-remove.sh` で外す。
+
+macOS上でのGPUだけの一時停止: フラグファイル `/Users/Shared/gpu/phxboot-off`（起動時のGPU立ち上げスクリプトが何もしなくなる）。
+
+### 知っておくこと
+
 - UMAが512MB: 対応範囲（512MB〜8GB）の下限。実機検証されているのは4GBのみ。
 - HDMI: 既定で無効。DIG番号を `sudo PHX_HDMI_PORT=dig0 /Users/Shared/gpu/phxctl/phxhdmi status`（dig0〜dig3）で調べてから有効化。
   TMDSのみ（4K60 / 2K120）。USB-Cからの映像出力は非対応。
 - `-phxtongfangec` は付けない（別メーカーのEC用）。`/Users/Shared/gpu/phxboot-vtotal-120` も作らない。
-
-### 画面が出なくなったとき
-
-OpenCoreピッカーで起動引数を足せないので、`config.plist` を基本に戻す（上のUEFI Shellの手順）。
-基本の設定には `PhxBringup.kext` が入っていないので、GPUドライバは動かず元の表示に戻る。
-インストール済みの部品を消すには `sudo ./install.sh uninstall --restore-archive`。
-
-配布元が用意している段階的な無効化（起動引数）: `-strixfboff` → `-phxfboff` → `-phxbringupoff -phxfboff`。
-フラグファイル: `/Users/Shared/gpu/phxboot-off`。
+- `install.sh` は `/usr/bin/python3` を使う（コマンドラインツールが必要）。
 
 このPCの実測値は [../hw/README.md](../hw/README.md)。
+
+## 2b. GPU（NMXGPU 版: thanhnndev の 890M 移植）
+
+上の Shrewdzl 版の代わり。Linux の amdgpu を FreeBSD の LinuxKPI 経由で macOS カーネルで動かす NMXGPU（画面・電源管理）、
+NMXAccel（Metal のアクセラレータ）、Mesa RADV + NVMTLDriver（Metal → Vulkan 変換）。上流は GA403WM（同じ HX 370、dGPU 付き）で開発。
+配布物は無いので全部ソースから作る（`nmx/build.sh`。上流の手順で足りないもの: `obj/`・`amd.flags`・`fbroot` の用意、
+ACPICA と NVRM のヘッダ、RADV の mmap を libdrm の ioctl 版に向ける `nmx/radv-nmxmap.patch`）。
+
+```bash
+bash post-install/nmx/build.sh                                    # 15分ほど。~/strix890m に約 2 GB
+sudo bash post-install/nmx-install.sh --efi ~/zenbook-private/VFCT.bin   # EFI: StrixVFCT.kext + config-nmx に切り替え
+sudo bash post-install/nmx-install.sh                             # macOS: NMXGPU + ファームウェアだけ（旧スタックがあれば外す）
+# 再起動 → 画面が出て ioreg -rc NMXGPU -d1 に出れば次へ
+sudo bash post-install/nmx-install.sh --accel                     # NMXAccel + Metal ユーザランド → 再起動
+```
+
+- `VFCT.bin` はこの機械の VBIOS（ACPI の VFCT 表。OpenCore の SysReport で取れる）。**リポジトリに入れない**。
+- 画面が出ない・固まる: 電源長押し → ピッカーの `No GPU (switch config + reboot)`。`config-nogpu` には `nmxamd=1` が無いので NMXGPU は GPU に付かない。
+- 外す: `sudo bash post-install/nmx-remove.sh`（`--dry-run` あり）。
+- `amfi_get_out_of_my_way=0x1 amfi=0x80` はライブラリ検証をシステム全体で止める（ad hoc 署名のプラグインを WindowServer に読ませるため）。上流と同じだがセキュリティは下がる。
+- ライセンス: NMXGPU / NMXAccel / NVMTLDriver は PolyForm Noncommercial 1.0.0（非商用のみ）。
 
 ## 3. スリープ（S0 / Modern Standby）
 

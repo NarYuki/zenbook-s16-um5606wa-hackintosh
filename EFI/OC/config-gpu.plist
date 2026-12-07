@@ -1870,7 +1870,7 @@
 			<key>EnablePassword</key>
 			<false/>
 			<key>ExposeSensitiveData</key>
-			<integer>6</integer>
+			<integer>14</integer>
 			<key>HaltLevel</key>
 			<integer>2147483648</integer>
 			<key>PasswordHash</key>
@@ -1917,6 +1917,28 @@
 				<key>TextMode</key>
 				<false/>
 			</dict>
+			<dict>
+				<key>Arguments</key>
+				<string></string>
+				<key>Auxiliary</key>
+				<false/>
+				<key>Comment</key>
+				<string>Switch to config-nogpu.plist and reboot</string>
+				<key>Enabled</key>
+				<true/>
+				<key>Flavour</key>
+				<string>OpenShell:UEFIShell:Shell</string>
+				<key>FullNvramAccess</key>
+				<false/>
+				<key>Name</key>
+				<string>No GPU (switch config + reboot)</string>
+				<key>Path</key>
+				<string>NoGpu\OpenShell.efi</string>
+				<key>RealPath</key>
+				<true/>
+				<key>TextMode</key>
+				<true/>
+			</dict>
 		</array>
 	</dict>
 	<key>NVRAM</key>
@@ -1955,7 +1977,7 @@
 				AAAAAAAAAAAAAAAAAAA=
 				</data>
 				<key>boot-args</key>
-				<string>-v keepsyms=1 debug=0x100 -vi2c-force-polling slide=167 msgbuf=1048576 -FIOff itlmt_native=1 itlmt_native_if=1 itlmt_native_dp=1 itlmt_fast=6 -amfipassbeta ipc_control_port_options=0 phxdebug=1</string>
+				<string>-v keepsyms=1 debug=0x100 -vi2c-force-polling slide=167 msgbuf=1048576 -FIOff itlmt_m1=0 itlmt_native=1 itlmt_native_if=1 itlmt_native_dp=1 itlmt_fast=6 -amfipassbeta ipc_control_port_options=0 phxdebug=1</string>
 				<key>csr-active-config</key>
 				<data>
 				fwgAAA==

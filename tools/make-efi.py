@@ -138,7 +138,7 @@ c['Misc']['Boot'].update(HideAuxiliary=False, PickerMode='Builtin', ShowPicker=T
     PollAppleHotKeys=True, LauncherOption='Disabled')
 c['Misc']['Debug'].update(AppleDebug=True, ApplePanic=True, DisableWatchDog=True, DisplayLevel=2147483650, Target=67)
 c['Misc']['Security'].update(AllowSetDefault=True, ScanPolicy=0, SecureBootModel='Disabled', Vault='Optional',
-    ExposeSensitiveData=6, BlacklistAppleUpdate=True)
+    ExposeSensitiveData=0xE, BlacklistAppleUpdate=True)   # 0x8: boot-path, so post-install scripts find the ESP booted from
 c['Misc']['Entries'] = []
 c['Misc']['Tools'] = [dict(Arguments='', Auxiliary=True, Comment='UEFI Shell', Enabled=True, Flavour='OpenShell:UEFIShell:Shell',
     FullNvramAccess=False, Name='UEFI Shell', Path='OpenShell.efi', RealPath=False, TextMode=False)]
@@ -198,7 +198,8 @@ add_kexts(wifi, [
     ('mt7925/itlmt7925.kext', 'itlmt7925.kext', 'Wi-Fi MT7925 core (must precede Native)', ''),
     ('mt7925/itlmt7925Native.kext', 'itlmt7925Native.kext', 'Wi-Fi MT7925 native IO80211 front end', '25.0.0'),
 ])
-add_bootargs(wifi, 'itlmt_native=1 itlmt_native_if=1 itlmt_native_dp=1 itlmt_fast=6')
+# itlmt_m1=0 is required: without it the core never loads the firmware (wifi-state stays "off"; upstream GUIDE omits it).
+add_bootargs(wifi, 'itlmt_m1=0 itlmt_native=1 itlmt_native_if=1 itlmt_native_dp=1 itlmt_fast=6')
 wifi['NVRAM']['Delete'] = {k: list(v) for k, v in wifi['NVRAM']['Add'].items()}
 plistlib.dump(wifi, open(f'{OUT}/OC/config-wifi.plist', 'wb'), sort_keys=True)
 print('layer: config-wifi.plist | kexts:', len(wifi['Kernel']['Add']))
@@ -232,8 +233,56 @@ add_kexts(gpu, [
 ])
 add_bootargs(gpu, '-amfipassbeta ipc_control_port_options=0 phxdebug=1')
 gpu['NVRAM']['Add'][A]['csr-active-config'] = bytes.fromhex('7F080000')
+# Picker entry "No GPU (switch + reboot)": a second OpenShell whose startup.nsh copies config-nogpu.plist over
+# config.plist on the ESP it was started from (%homefilesystem%, needs RealPath) and reboots. For when config-gpu
+# no longer reaches the desktop; no other OS needed.
+os.makedirs(f'{OUT}/OC/Tools/NoGpu', exist_ok=True)
+shutil.copy(f'{BUILD}/Shell.efi', f'{OUT}/OC/Tools/NoGpu/OpenShell.efi')
+shutil.copy(f'{R}/post-install/nogpu-startup.nsh', f'{OUT}/OC/Tools/NoGpu/startup.nsh')
+gpu['Misc']['Tools'].append(dict(Arguments='', Auxiliary=False, Comment='Switch to config-nogpu.plist and reboot',
+    Enabled=True, Flavour='OpenShell:UEFIShell:Shell', FullNvramAccess=False, Name='No GPU (switch config + reboot)',
+    Path='NoGpu\\OpenShell.efi', RealPath=True, TextMode=True))
 plistlib.dump(gpu, open(f'{OUT}/OC/config-gpu.plist', 'wb'), sort_keys=True)
 print('layer: config-gpu.plist | kexts:', len(gpu['Kernel']['Add']))
+
+# Same as config-gpu without the GPU driver: PhxBringup off, every kill switch of the stack set (the AuxKC kexts
+# PhxAccel / StrixAMDFB from the macOS-side install may still be there), phxdebug dropped. SIP stays 0x87F so going
+# back to config-gpu needs no SIP change. (The GPU install never touches the sealed system volume: PhxGPU's folder is
+# an Apple firmlink into the data volume.)
+nogpu = copy.deepcopy(gpu)
+for k in nogpu['Kernel']['Add']:
+    if k['BundlePath'] == 'PhxBringup.kext':
+        k['Enabled'] = False
+ba = nogpu['NVRAM']['Add'][A]['boot-args'].split()
+ba = [a for a in ba if a != 'phxdebug=1'] + ['-phxbringupoff', '-phxacceloff', '-phxfboff', '-strixfboff']
+nogpu['NVRAM']['Add'][A]['boot-args'] = ' '.join(ba)
+nogpu['Misc']['Tools'] = [t for t in nogpu['Misc']['Tools'] if not t['Path'].startswith('NoGpu')]
+plistlib.dump(nogpu, open(f'{OUT}/OC/config-nogpu.plist', 'wb'), sort_keys=True)
+print('layer: config-nogpu.plist | kexts:', sum(k['Enabled'] for k in nogpu['Kernel']['Add']))
+
+# GPU (second stack): thanhnndev's 890M port (NMXGPU = Linux amdgpu through FreeBSD LinuxKPI, NMXAccel, Mesa RADV,
+# NVMTLDriver Metal plugin), built from source by post-install/nmx/build.sh and installed by post-install/nmx-install.sh.
+# NMXGPU attaches to the 890M only with nmxamd=1, so config-nogpu (no nmxamd) is also this stack's kill switch.
+# StrixVFCT.kext hands the VBIOS (ACPI VFCT) to NMXGPU; it carries this machine's VBIOS, so it is not in the repo:
+# nmx-install.sh --efi builds it from a local dump into EFI/OC/Kexts. OpenCore skips the entry while it is absent.
+# amfi_get_out_of_my_way=0x1 amfi=0x80: the ad hoc signed plugin is loaded into WindowServer (as upstream).
+nmx = copy.deepcopy(bt)
+nmx['Kernel']['Add'].append(dict(Arch='x86_64', BundlePath='StrixVFCT.kext',
+    Comment='890M VBIOS (VFCT) for NMXGPU - machine specific, built by post-install/nmx-install.sh --efi',
+    Enabled=True, ExecutablePath='', MaxKernel='', MinKernel='25.0.0', PlistPath='Contents/Info.plist'))
+add_bootargs(nmx, 'nmxamd=1 amfi_get_out_of_my_way=0x1 amfi=0x80 ipc_control_port_options=0')
+nmx['NVRAM']['Add'][A]['csr-active-config'] = bytes.fromhex('7F080000')
+# As upstream: the boot framebuffer (IONDRVFramebuffer, ".Display_boot") otherwise takes display index 0, and NMXAccel
+# refuses a pipe that drives a framebuffer other than NMXAMDFB ("none of ours -- refusing"), so WindowServer crashes in a
+# loop once the accelerator is in. No IONDRV means no screen if NMXGPU fails: config-nogpu (picker "No GPU") keeps it.
+nmx['Kernel']['Block'].append(dict(Arch='Any', Comment='boot framebuffer IONDRVFramebuffer steals index 0 from NMXAMDFB',
+    Enabled=True, Identifier='com.apple.iokit.IONDRVSupport', MaxKernel='', MinKernel='', Strategy='Exclude'))
+nmx['DeviceProperties']['Add']['PciRoot(0x0)/Pci(0x8,0x1)/Pci(0x0,0x0)'] = {
+    'IOName': '#display', 'name': b'#display\x00', 'model': 'AMD Radeon 890M',
+    'VRAM,totalMB': (4096).to_bytes(4, 'little'), 'VRAM,totalsize': (4096 << 20).to_bytes(8, 'little')}   # = BIOS UMA (display only)
+nmx['Misc']['Tools'] = copy.deepcopy(gpu['Misc']['Tools'])   # includes "No GPU (switch config + reboot)"
+plistlib.dump(nmx, open(f'{OUT}/OC/config-nmx.plist', 'wb'), sort_keys=True)
+print('layer: config-nmx.plist | kexts:', len(nmx['Kernel']['Add']))
 
 # S0 (Modern Standby) sleep, from thanhnndev/ga403wm-hackintosh v2.1 (Clear BSD), tested there only on
 # macOS 25G241 / 25G332. SSDT-S0IDLE makes macOS use S0 idle; StrixS0ix supplies the CPU halt AMD lacks
@@ -261,7 +310,7 @@ for src, bundle, comment in (
     assert os.path.exists(f'{OUT}/OC/Kexts/{bundle}/Contents/MacOS/{exe}'), bundle
     w15['Kernel']['Add'].append(dict(Arch='x86_64', BundlePath=bundle, Comment=comment, Enabled=True,
         ExecutablePath=f'Contents/MacOS/{exe}', MaxKernel='24.99.99', MinKernel='24.0.0', PlistPath='Contents/Info.plist'))
-add_bootargs(w15, 'itlmt_native=1 itlmt_native_if=1 itlmt_native_dp=1 itlmt_fast=6')
+add_bootargs(w15, 'itlmt_m1=0 itlmt_native=1 itlmt_native_if=1 itlmt_native_dp=1 itlmt_fast=6')
 w15['NVRAM']['Delete'] = {k: list(v) for k, v in w15['NVRAM']['Add'].items()}
 plistlib.dump(w15, open(f'{OUT}/OC/config-wifi15.plist', 'wb'), sort_keys=True)
 print('layer: config-wifi15.plist | kexts:', len(w15['Kernel']['Add']))

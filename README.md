@@ -38,12 +38,12 @@ BIOSイメージ (`bios/raw/UM5606WAAS.321`) からACPIテーブルを抽出し�
 | 内蔵キーボード (PS/2 `ATK3001`) | VoodooPS2 |
 | タッチパッド (`ASUP1207`, I2CC, GPIO pin 8) | VoodooI2C + VoodooI2CHID、ポーリングモード |
 | NVMe / USB / バッテリー | 標準ドライバ + NVMeFix / SMCBatteryManager + ECEnabler |
-| **GPU (Radeon 890M)** | **ドライバなし。画面は出るがアクセラレーションなし（非常に遅い）** |
-| **Wi-Fi (MT7925) / Bluetooth** | **非対応** |
+| **GPU (Radeon 890M)** | 基本設定ではドライバなし（画面は出るがアクセラレーションなし）。Tahoeでは `config-gpu` + `post-install/gpu-install.sh` で実験的ドライバを入れられる（未検証）。外すのは `gpu-remove.sh`、画面が出ないときはピッカーの `No GPU`。thanhnndev の NMXGPU 版（`config-nmx` + `post-install/nmx-install.sh`、ソースからビルド）も用意（未検証） |
+| Wi-Fi (MT7925) / Bluetooth | 実験的ドライバ。`config-wifi` / `config-bt`（Tahoe）、`config-wifi15`（Sequoia）。WPA2のみ |
 | **音声 (ALC294 + CS35L56アンプ)** | **非対応**（Tahoe は AppleHDA 自体が無い） |
 | スリープ | 基本設定ではS3を無効化しているのでスリープしない。S0スリープは `config-s0ix.plist`（未検証） |
 
-GPUとWi-Fiには第三者の実験的ドライバがある（下記）。このEFIには入れていない。
+GPU・Wi-Fi・Bluetoothは第三者の実験的ドライバを追加の設定として入れてある（基本の `config.plist` には入っていない）。手順は [post-install/README.md](post-install/README.md)。
 
 ## BIOS設定
 
@@ -84,7 +84,7 @@ prebuilt/ocvalidate EFI/OC/config.plist
 
 シリアル等は `tools/smbios.plist` に保存され、再生成しても変わらない。
 
-## インストール後の実験的ドライバ（未導入）
+## インストール後の実験的ドライバ
 
 どれも個人開発・1機種のみで検証・SIP無効が必要・カーネルパニックの可能性あり。
 一部は PolyForm Noncommercial ライセンス。

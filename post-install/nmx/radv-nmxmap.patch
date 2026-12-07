@@ -1,0 +1,49 @@
+diff --git a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c
+index 927c28a..a9847a0 100644
+--- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c
++++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c
+@@ -379,6 +379,17 @@ radv_amdgpu_winsys_virtual_bo_destroy(struct radeon_winsys *_ws, struct radeon_w
+    FREE(bo);
+ }
+ 
++#ifdef __APPLE__
++/* macOS: a kext cannot back mmap(2) on its device node; NMXGPU maps through an ioctl that libdrm wraps */
++extern void *drmNmxMmap(size_t length, int prot, int flags, int fd, off_t offset);
++extern int drmNmxMunmap(void *addr, size_t length);
++#define radv_drm_mmap(a, l, p, f, fd, o) drmNmxMmap((l), (p), (f) & ~MAP_FIXED, (fd), (o))
++#define radv_drm_munmap(a, l) drmNmxMunmap((a), (l))
++#else
++#define radv_drm_mmap(a, l, p, f, fd, o) mmap((a), (l), (p), (f), (fd), (o))
++#define radv_drm_munmap(a, l) munmap((a), (l))
++#endif
++
+ static void
+ radv_amdgpu_winsys_bo_destroy(struct radeon_winsys *_ws, struct radeon_winsys_bo *_bo)
+ {
+@@ -393,7 +404,7 @@ radv_amdgpu_winsys_bo_destroy(struct radeon_winsys *_ws, struct radeon_winsys_bo
+    }
+ 
+    if (bo->cpu_map)
+-      munmap(bo->cpu_map, bo->base.size);
++      radv_drm_munmap(bo->cpu_map, bo->base.size);
+ 
+    if (ws->debug_all_bos)
+       radv_amdgpu_global_bo_list_del(ws, bo);
+@@ -754,7 +765,7 @@ radv_amdgpu_winsys_bo_map(struct radeon_winsys *_ws, struct radeon_winsys_bo *_b
+    if (ret)
+       return NULL;
+ 
+-   void *data = mmap(fixed_addr, bo->base.size, PROT_READ | PROT_WRITE, MAP_SHARED | (use_fixed_addr ? MAP_FIXED : 0),
++   void *data = radv_drm_mmap(fixed_addr, bo->base.size, PROT_READ | PROT_WRITE, MAP_SHARED | (use_fixed_addr ? MAP_FIXED : 0),
+                      radv_amdgpu_winsys(_ws)->fd, args.out.addr_ptr);
+    if (data == MAP_FAILED)
+       return NULL;
+@@ -782,7 +793,7 @@ radv_amdgpu_winsys_bo_unmap(struct radeon_winsys *_ws, struct radeon_winsys_bo *
+          ac_drm_bo_cpu_unmap(ws->dev, bo->bo);
+       else
+ #endif
+-         munmap(bo->cpu_map, bo->base.size);
++         radv_drm_munmap(bo->cpu_map, bo->base.size);
+    }
+    bo->cpu_map = NULL;
+ }
