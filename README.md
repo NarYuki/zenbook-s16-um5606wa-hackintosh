@@ -75,9 +75,9 @@ OpenCoreはファームウェアのブート順を書き換えない設定（`La
 ## 再生成
 
 ```bash
-tools/build-opencore.sh        # OpenCore をビルド
+tools/build-opencore.sh        # OpenCore をビルド（省略可。無ければ prebuilt/ を使う）
 python3 tools/make-efi.py DEBUG   # EFI/ を生成（RELEASE も可）
-src/OpenCorePkg/Utilities/ocvalidate/ocvalidate EFI/OC/config.plist
+prebuilt/ocvalidate EFI/OC/config.plist
 ```
 
 シリアル等は `tools/smbios.plist` に保存され、再生成しても変わらない。

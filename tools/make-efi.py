@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
 """Assemble the OpenCore EFI for ASUS Zenbook S 16 UM5606WA (Ryzen AI 9 HX 370)."""
 import plistlib, shutil, os, subprocess, uuid, secrets, sys
-R = '/home/natsu/dev/Hackintosh'
-BUILD = f'{R}/src/audk/Build/OpenCorePkg/{sys.argv[1] if len(sys.argv) > 1 else "DEBUG"}_GCC/X64'
+R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TARGET = sys.argv[1] if len(sys.argv) > 1 else 'DEBUG'
+# Fresh build if present, otherwise the binaries committed under prebuilt/
+BUILD = f'{R}/src/audk/Build/OpenCorePkg/{TARGET}_GCC/X64'
+if not os.path.exists(f'{BUILD}/OpenCore.efi'):
+    BUILD = f'{R}/prebuilt/{TARGET}_GCC/X64'
+OCPKG = f'{R}/src/OpenCorePkg'
+SAMPLE = f'{OCPKG}/Docs/Sample.plist' if os.path.exists(f'{OCPKG}/Docs/Sample.plist') else f'{R}/prebuilt/Sample.plist'
+MACSERIAL = f'{OCPKG}/Utilities/macserial/macserial' if os.path.exists(f'{OCPKG}/Utilities/macserial/macserial') else f'{R}/prebuilt/macserial'
 X = f'{R}/dl/x'
 OUT = f'{R}/EFI'
 CORES = 12
@@ -59,7 +66,7 @@ for k in ('Sensor Hub Event Driver', 'Intel ACPI Sensor Hub Enabler'):
     del info['IOKitPersonalities'][k]
 plistlib.dump(info, open(ip, 'wb'))
 
-c = plistlib.load(open(f'{R}/src/OpenCorePkg/Docs/Sample.plist', 'rb'))
+c = plistlib.load(open(SAMPLE, 'rb'))
 for k in [k for k in c if k.startswith('#')]:
     del c[k]
 
@@ -134,7 +141,7 @@ idf = f'{R}/tools/smbios.plist'
 if os.path.exists(idf):
     ids = plistlib.load(open(idf, 'rb'))
 else:
-    line = subprocess.check_output([f'{R}/src/OpenCorePkg/Utilities/macserial/macserial', '-m', 'MacBookPro16,2', '-n', '1'], text=True)
+    line = subprocess.check_output([MACSERIAL, '-m', 'MacBookPro16,2', '-n', '1'], text=True)
     sn, mlb = [x.strip() for x in line.strip().split('|')][-2:]
     ids = dict(SystemSerialNumber=sn, MLB=mlb, SystemUUID=str(uuid.uuid4()).upper(), ROM=secrets.token_bytes(6))
     plistlib.dump(ids, open(idf, 'wb'))

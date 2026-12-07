@@ -1,6 +1,6 @@
-# 再取得・再生成できるもの、再配布できないもの
+# 上流ソースとビルド中間物（tools/build-opencore.sh で再取得できる。成果物は prebuilt/）
 src/
-dl/
+# macOS復旧イメージ（macrecoveryで再取得）
 recovery/
-bios/raw/
 *.log
+__pycache__/

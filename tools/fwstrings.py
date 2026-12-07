@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import sys, re
-sys.path.insert(0, '/home/natsu/dev/Hackintosh/tools')
+sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 import lzma, struct, hashlib
 LZMA_GUID = bytes.fromhex('98584eee143959429d6edc7bd79403cf')
 def secs(blob):

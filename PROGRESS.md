@@ -46,19 +46,25 @@ Wi-Fiドライバ（itlmt7925 0.1.0）はWPA2-PSK/オープンのみで、WPA3�
 
 ## 初期化で消えるもの
 
-Gitに入っていて、GitHubから戻せるもの:
+macOSの復旧イメージ以外は、すべてGitHubに入っている。
 
-- `EFI/`（修正版OpenCoreのバイナリ込み。**これをUSBにコピーするだけで起動できる**）
-- `tools/`, `acpi-src/`, `bios/acpi`, `bios/dsl`, `logs/`, `tools/smbios.plist`
+| 場所 | 中身 |
+|---|---|
+| `EFI/` | 完成品（修正版OpenCore込み）。**USBにコピーするだけで起動できる** |
+| `prebuilt/` | 修正版OpenCoreのビルド成果物（DEBUG / RELEASE の `.efi`）、`Sample.plist`、修正済み `OcCpuLib.c`、`ocvalidate`、`macserial` |
+| `dl/` | kextのzipと展開物、`HfsPlus.efi`、AMDパッチ |
+| `bios/raw/` | BIOSイメージ（`UM5606WAAS.321`） |
+| `tools/`, `acpi-src/`, `bios/acpi`, `bios/dsl`, `logs/` | スクリプト、SSDT、抽出したACPI、実機ログ |
 
-Gitに入っておらず、消えるもの（どれも再取得できる）:
+Gitに入れていないもの:
 
-| 場所 | 中身 | 戻し方 |
+| 場所 | 理由 | 戻し方 |
 |---|---|---|
-| `src/` (2.2GB) | OpenCore / audk のソースとビルド結果 | `tools/build-opencore.sh`。EFIを作り直さないなら不要 |
-| `dl/` | kextなどのダウンロード物 | 各配布元から再取得。`tools/make-efi.py` を再実行する場合のみ必要 |
-| `recovery/` (917MB) | 復旧用BaseSystem | macrecoveryで再取得。フルインストーラがあるので不要 |
-| `bios/raw/` | BIOSイメージ | ASUSのサポートページから `UM5606WAAS321.zip` を再取得 |
+| `src/` (2.2GB) | 上流のソースとビルド中間物。成果物は `prebuilt/` にある | `tools/build-opencore.sh`（audk `dfd5516`、OpenCorePkg 1.0.8 を取得してパッチを当てる） |
+| `recovery/` (917MB) | macOSの復旧イメージ | macrecoveryで再取得。フルインストーラがあるので不要 |
+
+`tools/make-efi.py` は `src/` が無ければ `prebuilt/` を使うので、クローン直後でもEFIを作り直せる（`src/` なしで再生成し、コミット済みのEFIと一致することを確認済み）。
+スクリプト内のパスはリポジトリの場所に依存しない。
 
 使っているkextのバージョン: Lilu 1.7.2 / VirtualSMC 1.3.8（+SMCBatteryManager）/ ECEnabler 1.0.6 / ForgedInvariant 1.5.0 /
 RestrictEvents 1.1.6 / NVMeFix 1.1.3 / AppleMCEReporterDisabler / BrightnessKeys 1.0.3 / VoodooPS2Controller 2.3.7 / VoodooI2C 2.9.1（+VoodooI2CHID）

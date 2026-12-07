@@ -2,7 +2,7 @@
 # Copy the OpenCore EFI and macOS recovery onto an already-mounted FAT32 USB partition.
 # Does not format anything. Usage: tools/write-usb.sh /run/media/$USER/<label>
 set -e
-R=/home/natsu/dev/Hackintosh
+R="$(cd "$(dirname "$0")/.." && pwd)"
 M="${1:?usage: write-usb.sh <mountpoint of FAT32 USB partition>}"
 [ -d "$M" ] && mountpoint -q "$M" || { echo "$M is not a mountpoint"; exit 1; }
 [ "$(findmnt -no FSTYPE "$M")" = vfat ] || { echo "$M is not FAT32 (vfat)"; exit 1; }
