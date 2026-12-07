@@ -107,7 +107,7 @@ static bool LoadConfig(const std::string &path, DspParams &out, std::string &err
 }
 
 // ---- shared state between the control loop and the IO thread (no locks on the IO side) ------------------------------
-struct Env { float volumeDb; int muted; };
+struct Env { float volumeDb; int muted; float zoneC; };
 static SpeakerDsp g_dsp;
 static DspParams g_pending[2];
 static std::atomic<int> g_paramsGen{0};   // even: g_pending[gen/2 & 1] is ready
@@ -137,7 +137,7 @@ static OSStatus io_proc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
     int pg = g_paramsGen.load(std::memory_order_acquire);
     if (pg != seenParams) { g_dsp.SetParams(g_pending[pg & 1]); seenParams = pg; }
     int eg = g_envGen.load(std::memory_order_acquire);
-    if (eg != seenEnv) { Env e = g_envSlot[eg & 1]; g_dsp.SetEnvironment(NAN, e.volumeDb, e.muted, true); seenEnv = eg; }
+    if (eg != seenEnv) { Env e = g_envSlot[eg & 1]; g_dsp.SetEnvironment(e.zoneC, e.volumeDb, e.muted, true); seenEnv = eg; }
 
     // output: Built-in, interleaved stereo float in one buffer (AppleHDA); input: the tap (stereo float)
     for (UInt32 b = 0; b < out->mNumberBuffers; b++) memset(out->mBuffers[b].mData, 0, out->mBuffers[b].mDataByteSize);
@@ -207,12 +207,26 @@ static NSString *device_uid(AudioObjectID d)
 }
 static Env read_env(AudioObjectID d)
 {
-    Env e = { 0, 0 };
+    Env e = { 0, 0, NAN };
     Float32 db = 0; UInt32 m = 0;
     if (get(d, addr(kAudioDevicePropertyVolumeDecibels, kAudioObjectPropertyScopeOutput), db) ||
         get(d, addr(kAudioDevicePropertyVolumeDecibels, kAudioObjectPropertyScopeOutput, 1), db)) e.volumeDb = db;
     if (get(d, addr(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput), m)) e.muted = m != 0;
     return e;
+}
+
+// Hottest measured voice coil (amps' Protect Lite TEMP_COIL_C, published by zbampctl daemon), or NaN when stale / idle.
+// Used as the thermal model's ambient: the model then adds its own heating on top, which errs on the safe side.
+static float coil_temp_c(void)
+{
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:@"/var/run/zbamp-status.plist"];
+    if (!d || fabs([d[@"updated"] doubleValue] - (double)time(NULL)) > 15) return NAN;
+    float best = NAN;
+    for (NSNumber *n in d[@"coilC"]) {
+        float c = n.floatValue;
+        if (c > -20 && c < 200 && !(best >= c)) best = c;
+    }
+    return best;
 }
 
 // System Audio Recording permission (TCC service kTCCServiceAudioCapture), as Apple's process-tap sample apps do.
@@ -381,7 +395,12 @@ int main(int argc, char **argv)
                 if (!route_up(r, out)) failWait = 20;   // retry in 5 s
             }
             if (r.tap) {
-                publish_env(read_env(out));
+                Env e = read_env(out);
+                static float coil = NAN;
+                if (tick % 8 == 0) coil = coil_temp_c();
+                // SetEnvironment maps a zone reading to ambient = zone * ambientK + ambientOffsetC; invert it so ambient = coil
+                if (coil == coil) e.zoneC = (coil - params.ambientOffsetC) / std::max(0.05f, params.ambientK);
+                publish_env(e);
                 // a stalled IO proc while we hold the tap would leave apps muted: drop the route and rebuild it
                 if (tick % 8 == 7) {
                     uint64_t f = g_frames.load();
@@ -391,8 +410,8 @@ int main(int argc, char **argv)
                     lastFrames = f;
                     if (g_verbose) {
                         auto t = g_dsp.Telemetry();
-                        logf("peak %.3f  vol %.1f dB  exc %.1f  lim %.1f  therm %.1f dB  coil %.0f/%.0f C", g_peakMilli.exchange(0) / 1000.0,
-                             read_env(out).volumeDb, t.excursionGainDb, t.limiterGainDb, t.thermalGainDb, t.coilTempC[0], t.coilTempC[1]);
+                        logf("peak %.3f  vol %.1f dB  amp coil %.1f C  exc %.1f  lim %.1f  therm %.1f dB  model coil %.0f/%.0f C",
+                             g_peakMilli.exchange(0) / 1000.0, read_env(out).volumeDb, coil_temp_c(), t.excursionGainDb, t.limiterGainDb, t.thermalGainDb, t.coilTempC[0], t.coilTempC[1]);
                     }
                 }
             }

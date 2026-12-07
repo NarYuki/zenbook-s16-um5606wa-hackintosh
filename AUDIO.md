@@ -99,7 +99,10 @@ GA403 は ALC285 + CS35L56 ×2 で、内蔵スピーカーの音出しまで確�
   zbdsp が落ちるとタップも消えて素通しに戻る。macOS の音量は DSP の後でかかる（hwVolume = true として模型を音量で縮める）。
 - 入れ方: `bash post-install/audio-dsp-install.sh`（sudo 不要、LaunchAgent）。「画面とシステムオーディオ収録」→
   「システムオーディオ収録のみ」に `~/Library/Application Support/zbdsp/zbdsp` を手で足す（launchd からは許可ダイアログが出ない）。
-- 熱模型の周囲温度は今は既定値（40 ℃）。アンプの `TEMP_COIL_EST` の単位が分かったらそちらに替える。
+- 温度: アンプの `TEMP_COIL_C` は Q15 の ℃（実測 23〜32 ℃。`TEMP_COIL_EST` は抵抗の推定値で、CAL_R 比 +5% ≒ +12 K と合う）。
+  zbampctl daemon が 3 秒ごとに読み `/var/run/zbamp-status.plist` の `coilC` に出す。100 ℃ で記録、130 ℃ で非常停止。
+  zbdsp は一番熱いコイルの実測値を熱模型の周囲温度に使う（模型の発熱分を上乗せするので安全側）。
+- zbdsp はログインキーチェーンの自己署名証明書 `zenbook-local-codesign` で署名する（作り直しても録音の許可が残る）。
 
 ## 4. 未確認・注意
 - コーデックが本当に ALC294 か（手順 1 の後に `IOHDACodecVendorID` で確認）。

@@ -660,7 +660,8 @@ static int amp_temps(uint8_t a, const uint8_t *wmfw, size_t wn)
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
         uint32_t reg, v;
         if (ctl_reg(wmfw, wn, &ctx, 0, names[i], &reg) || r32(a, reg, &v)) continue;
-        printf(" %s=%u", names[i], v);
+        if (!strcmp(names[i], "TEMP_COIL_C") || !strcmp(names[i], "MAX_TEMP")) printf(" %s=%.1fC", names[i], v / 32768.0);
+        else printf(" %s=%u", names[i], v);
     }
     printf("\n");
     return 0;
@@ -831,7 +832,11 @@ static void trip(const char *why)
 }
 static int tripped(void) { return access(TRIP_FILE, F_OK) == 0; }
 
-struct Guard { uint32_t shortReg, abnReg, protReg, otReg; int ok; uint32_t lastOt, baseSh, baseAb; };
+// TEMP_COIL_C: coil temperature, Q15 deg C (checked 2026-12-07: 23-32 C at light use, agrees with TEMP_COIL_EST / CAL_R
+// through the copper temperature coefficient). Protect Lite limits on its own; these are backstops above it.
+#define COIL_WARN_C 100.0
+#define COIL_TRIP_C 130.0
+struct Guard { uint32_t shortReg, abnReg, protReg, otReg, tempReg; int ok, tempOk; uint32_t lastOt, baseSh, baseAb; double coilC; };
 static struct Guard g_guard[4];
 static void guard_setup(const char *fwdir)
 {
@@ -843,6 +848,8 @@ static void guard_setup(const char *fwdir)
         g->ok = !read_algs(g_amps[k], &ctx) && !ctl_reg(w, wn, &ctx, 0x90142, "SHORT_DETECTED", &g->shortReg) &&
                 !ctl_reg(w, wn, &ctx, 0x9f21f, "ABNORMAL_MUTE", &g->abnReg) && !ctl_reg(w, wn, &ctx, 0x9f210, "PROTECT_LITE_EN", &g->protReg) &&
                 !ctl_reg(w, wn, &ctx, 0x9f21f, "OVER_TEMP_COUNT", &g->otReg);
+        g->tempOk = g->ok && !ctl_reg(w, wn, &ctx, 0x9f210, "TEMP_COIL_C", &g->tempReg);
+        g->coilC = NAN;
         g_quiet = q;
         uint32_t pe = 1;
         g->baseSh = g->baseAb = 0;
@@ -865,6 +872,15 @@ static void guard_check(void)   // state == 2 only
         if (r32(g_amps[k], g->shortReg, &sh) || r32(g_amps[k], g->abnReg, &ab)) continue;
         if (sh != g->baseSh) { snprintf(why, sizeof why, "amp 0x%02x SHORT_DETECTED %u", g_amps[k], sh); trip(why); return; }
         if (ab != g->baseAb) { snprintf(why, sizeof why, "amp 0x%02x ABNORMAL_MUTE %u", g_amps[k], ab); trip(why); return; }
+        uint32_t tq = 0;
+        if (g->tempOk && !r32(g_amps[k], g->tempReg, &tq)) {
+            double c = tq / 32768.0;
+            if (c > -40 && c < 250) {   // a value outside this is a bad read, not a temperature
+                if (c >= COIL_TRIP_C) { snprintf(why, sizeof why, "amp 0x%02x coil %.0f C", g_amps[k], c); trip(why); return; }
+                if (c >= COIL_WARN_C && !(g->coilC >= COIL_WARN_C)) { printf("zbamp: amp 0x%02x coil %.0f C (hot)\n", g_amps[k], c); fflush(stdout); }
+                g->coilC = c;
+            }
+        }
         if (!r32(g_amps[k], g->otReg, &ot) && ot != g->lastOt) {   // firmware limited for heat: log only, it already acted
             printf("zbamp: amp 0x%02x over-temperature limiting (count %u)\n", g_amps[k], ot); fflush(stdout);
             g->lastOt = ot;
@@ -940,9 +956,12 @@ static int amp_daemon(const char *fwdir, int spkid, double volDb, const char *se
         if (status) {
             fprintf(status, "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>"
                 "<key>state</key><integer>%d</integer><key>updated</key><real>%.0f</real>"
-                "<key>volume</key><real>%.2f</real><key>muted</key><%s/>"
-                "</dict></plist>", state, (double)time(NULL), appliedVolume == appliedVolume ? appliedVolume : volDb,
-                appliedMute == 1 ? "true" : "false");
+                "<key>volume</key><real>%.2f</real><key>muted</key><%s/><key>tripped</key><%s/><key>coilC</key><array>",
+                state, (double)time(NULL), appliedVolume == appliedVolume ? appliedVolume : volDb,
+                appliedMute == 1 ? "true" : "false", tripped() ? "true" : "false");
+            for (int k = 0; k < g_namps; k++)   // amp1..4: right tweeter, right woofer, left woofer, left tweeter
+                fprintf(status, "<real>%.2f</real>", state == 2 && g_guard[k].coilC == g_guard[k].coilC ? g_guard[k].coilC : -999.0);
+            fprintf(status, "</array></dict></plist>");
             fclose(status);
             rename("/var/run/zbamp-status.plist.tmp", "/var/run/zbamp-status.plist");
         }
