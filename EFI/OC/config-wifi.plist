@@ -577,60 +577,6 @@
 				<key>PlistPath</key>
 				<string>Contents/Info.plist</string>
 			</dict>
-			<dict>
-				<key>Arch</key>
-				<string>x86_64</string>
-				<key>BundlePath</key>
-				<string>MtkBtFw.kext</string>
-				<key>Comment</key>
-				<string>Bluetooth MT7925 firmware loader</string>
-				<key>Enabled</key>
-				<true/>
-				<key>ExecutablePath</key>
-				<string>Contents/MacOS/MtkBtFw</string>
-				<key>MaxKernel</key>
-				<string></string>
-				<key>MinKernel</key>
-				<string></string>
-				<key>PlistPath</key>
-				<string>Contents/Info.plist</string>
-			</dict>
-			<dict>
-				<key>Arch</key>
-				<string>x86_64</string>
-				<key>BundlePath</key>
-				<string>BlueToolFixup.kext</string>
-				<key>Comment</key>
-				<string>Bluetooth: bluetoothd fixups</string>
-				<key>Enabled</key>
-				<true/>
-				<key>ExecutablePath</key>
-				<string>Contents/MacOS/BlueToolFixup</string>
-				<key>MaxKernel</key>
-				<string></string>
-				<key>MinKernel</key>
-				<string>21.0.0</string>
-				<key>PlistPath</key>
-				<string>Contents/Info.plist</string>
-			</dict>
-			<dict>
-				<key>Arch</key>
-				<string>x86_64</string>
-				<key>BundlePath</key>
-				<string>BtLeDlFix.kext</string>
-				<key>Comment</key>
-				<string>Bluetooth LE connect fix (Lilu plugin)</string>
-				<key>Enabled</key>
-				<true/>
-				<key>ExecutablePath</key>
-				<string>Contents/MacOS/BtLeDlFix</string>
-				<key>MaxKernel</key>
-				<string></string>
-				<key>MinKernel</key>
-				<string></string>
-				<key>PlistPath</key>
-				<string>Contents/Info.plist</string>
-			</dict>
 		</array>
 		<key>Block</key>
 		<array/>
@@ -1824,14 +1770,6 @@
 			<dict>
 				<key>ForceDisplayRotationInEFI</key>
 				<integer>0</integer>
-				<key>bluetoothExternalDongleFailed</key>
-				<data>
-				AA==
-				</data>
-				<key>bluetoothInternalControllerInfo</key>
-				<data>
-				AAAAAAAAAAAAAAAAAAA=
-				</data>
 				<key>boot-args</key>
 				<string>-v keepsyms=1 debug=0x100 -vi2c-force-polling slide=167 msgbuf=1048576 itlmt_native=1 itlmt_native_if=1 itlmt_native_dp=1 itlmt_fast=6</string>
 				<key>csr-active-config</key>
@@ -1865,8 +1803,6 @@
 				<string>prev-lang:kbd</string>
 				<string>run-efi-updater</string>
 				<string>ForceDisplayRotationInEFI</string>
-				<string>bluetoothExternalDongleFailed</string>
-				<string>bluetoothInternalControllerInfo</string>
 			</array>
 		</dict>
 		<key>LegacyOverwrite</key>

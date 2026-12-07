@@ -3,19 +3,27 @@
 macOSのインストールが終わり、素の設定（`config.plist`）で起動が安定してから進める。
 **ここから先は実機で一度も試していない。** 1段ずつ有効にして、動かなければ戻す。
 
-USBのEFIには3つの設定が入っている。使うのは常に `config.plist` で、他はその候補。
+USBのEFIには設定が5つ入っている。起動に使われるのは常に `config.plist` で、他はその候補。
 
 | ファイル | 内容 |
 |---|---|
-| `config.plist` | 基本（実機で起動確認済み） |
-| `config-wifi.plist` | 基本 + Wi-Fi + Bluetooth |
+| `config-base.plist` | 基本（実機で起動確認済み） |
+| `config-wifi.plist` | 基本 + Wi-Fi |
+| `config-bt.plist` | 基本 + Wi-Fi + Bluetooth |
 | `config-gpu.plist` | 基本 + Wi-Fi + Bluetooth + GPUの起動側の準備（SIPを大きく緩める） |
+| `config.plist` | **USB上では `config-wifi.plist` と同じ**（インストーラでWi-Fiを使うため）。リポジトリ内では基本と同じ |
+
+Wi-Fi入りの設定でインストーラが起動しなくなった場合は、Linuxから基本に戻す（USBを挿して実行。`sdX1` は `lsblk` で確認）。
+
+```bash
+udisksctl mount -b /dev/sdX1 && cp /run/media/$USER/EFI/EFI/OC/config-base.plist /run/media/$USER/EFI/EFI/OC/config.plist && sync && udisksctl unmount -b /dev/sdX1
+```
 
 切り替えはmacOS上で行う。
 
 ```bash
 sudo bash post-install/switch-config.sh          # 今の状態を表示
-sudo bash post-install/switch-config.sh wifi     # config-wifi.plist を有効に
+sudo bash post-install/switch-config.sh bt       # config-bt.plist を有効に（wifi / bt / gpu / base）
 sudo bash post-install/switch-config.sh base     # 基本に戻す
 ```
 
@@ -26,14 +34,14 @@ sudo bash post-install/switch-config.sh base     # 基本に戻す
 
 [thanhnndev/mt7925-macos](https://github.com/thanhnndev/mt7925-macos) v2.0-beta.1 / bt-v1.2。作者の検証はGA403WMのみ。
 
-1. `sudo bash post-install/switch-config.sh wifi` → 再起動
-2. メニューバーのWi-Fiから接続する
+1. Wi-Fiは最初から有効（USBの `config.plist` が `config-wifi.plist`）。メニューバーのWi-Fiから接続する
+2. Bluetoothも使うなら `sudo bash post-install/switch-config.sh bt` → 再起動
 
 知っておくこと:
 
 - 対応はWPA2とオープンのみ。WPA3専用、802.1X、6GHzは不可（Wi-Fi 7としては動かない）
 - ネイティブ用kextはmacOSのビルドを確認し、合わなければ読み込みをやめる（パニックはしない設計）。
-  実績があるのは `25G241` と `25G332` だけ。確認: `ioreg -l | grep itlmt-native-abi`
+  実績があるのは `25G241` と `25G332` だけ。**このUSBのインストーラは `25G342`（26.7.3）で、実績のないビルド。**確認: `ioreg -l | grep itlmt-native-abi`
 - 接続に失敗するAPでは起動引数 `itlmt_fast=6` を `itlmt_fast=3` に下げる
 - Bluetoothはこの機種のUSB ID（`13d3:3608`）を `MtkBtFw.kext` のInfo.plistに追記してある。**このIDでの動作報告は無い。**
   確認: `ioreg -rc MtkBtFw -l | grep -E '"bt-state"|"bt-log"'`（`ready` が正常）
