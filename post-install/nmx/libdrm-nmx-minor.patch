@@ -1,0 +1,49 @@
+diff --git a/xf86drm.c b/xf86drm.c
+index 73e4861..19f329e 100644
+--- a/xf86drm.c
++++ b/xf86drm.c
+@@ -62,6 +62,17 @@
+ 
+ #include "util_math.h"
+ 
++#ifdef __APPLE__
++/* NMXGPU's DRM nodes are devfs clone nodes: every open gets a minor of (sequence << 8) | DRM minor, so only the low byte
++ * names the node (renderD128 -> 128). Narrow every minor() and compare device numbers on major + low byte. (Upstream
++ * ga403wm-hackintosh applies the same change as a binary patch: scripts/macos-nvmtl-libdrm-minor-patch.sh.) */
++#undef minor
++#define minor(x) ((int)((x) & 0xff))
++#define DRM_RDEV_EQ(a, b) (major(a) == major(b) && minor(a) == minor(b))
++#else
++#define DRM_RDEV_EQ(a, b) ((a) == (b))
++#endif
++
+ #ifdef __DragonFly__
+ #define DRM_MAJOR 145
+ #endif
+@@ -930,7 +941,7 @@ wait_for_udev:
+     /* Check if the device node is not what we expect it to be, and recreate it
+      * and try again if so.
+      */
+-    if (st.st_rdev != dev) {
++    if (!DRM_RDEV_EQ(st.st_rdev, dev)) {
+         if (!isroot)
+             return DRM_ERR_NOT_ROOT;
+         remove(buf);
+@@ -3318,7 +3329,7 @@ drm_public char *drmGetDeviceNameFromFd(int fd)
+ 
+     for (i = 0; i < DRM_MAX_MINOR; i++) {
+         snprintf(name, sizeof name, DRM_DEV_NAME, DRM_DIR_NAME, i);
+-        if (stat(name, &sbuf) == 0 && sbuf.st_rdev == d)
++        if (stat(name, &sbuf) == 0 && DRM_RDEV_EQ(sbuf.st_rdev, d))
+             break;
+     }
+     if (i == DRM_MAX_MINOR)
+@@ -4627,7 +4638,7 @@ drm_device_has_rdev(drmDevicePtr device, dev_t find_rdev)
+     for (int i = 0; i < DRM_NODE_MAX; i++) {
+         if (device->available_nodes & 1 << i) {
+             if (stat(device->nodes[i], &sbuf) == 0 &&
+-                sbuf.st_rdev == find_rdev)
++                DRM_RDEV_EQ(sbuf.st_rdev, find_rdev))
+                 return true;
+         }
+     }

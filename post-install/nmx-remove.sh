@@ -3,7 +3,7 @@
 #   sudo bash post-install/nmx-remove.sh --dry-run    何をするか表示だけ
 #   sudo bash post-install/nmx-remove.sh              macOS 側と EFI 側の両方
 #   sudo bash post-install/nmx-remove.sh --efi-only   EFI 側だけ
-# macOS 側: NMXGPU/NMXAccel.kext、/Library/NullMoth/firmware、/Library/GPUBundles の nvmtl・NVMTLDriver.bundle・
+# macOS 側: NMXGPU/NMXAccel/NMXAGDC.kext、/Library/NullMoth/firmware、/Library/GPUBundles の nvmtl・NVMTLDriver.bundle・
 #           nvmtl-allow.txt を /Users/Shared/removed-nmx-<日時>/ へ移して AuxKC を作り直す
 # EFI 側:   config.plist が config-nmx なら config-bt（Wi-Fi + Bluetooth、SIP 有効）に戻し、StrixVFCT.kext と
 #           config-nmx.plist を EFI/OC/removed-nmx-<日時>/ へ移す（StrixVFCT には VBIOS が入っている。要らなければ消す）
@@ -18,7 +18,7 @@ stamp=$(date +%Y%m%d-%H%M%S)
 
 if [ $efi_only = 0 ]; then
   bk=/Users/Shared/removed-nmx-$stamp; moved=0
-  for p in /Library/Extensions/NMXGPU.kext /Library/Extensions/NMXAccel.kext /Library/NullMoth/firmware \
+  for p in /Library/Extensions/NMXGPU.kext /Library/Extensions/NMXAccel.kext /Library/Extensions/NMXAGDC.kext /Library/NullMoth/firmware \
            /Library/GPUBundles/nvmtl /Library/GPUBundles/NVMTLDriver.bundle /Library/GPUBundles/nvmtl-allow.txt; do
     [ -e "$p" ] || continue
     run mkdir -p "$bk$(dirname "$p")"; run mv "$p" "$bk$p"; moved=1; echo "移動: $p -> $bk$p"

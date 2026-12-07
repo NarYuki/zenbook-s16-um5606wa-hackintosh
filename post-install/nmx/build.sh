@@ -4,12 +4,12 @@
 #   W=/path bash post-install/nmx/build.sh         作業フォルダ（既定 ~/strix890m、約 2 GB）
 # 必要: Xcode コマンドラインツール、ネット接続。Rust（~/.cargo）と Python 3.12（uv）が無ければ入れる（ホーム内のみ）。
 # 出力（out/ は git に入れない）:
-#   out/kexts/NMXGPU.kext, NMXAccel.kext      /Library/Extensions → AuxKC
+#   out/kexts/NMXGPU, NMXAccel, NMXAGDC.kext /Library/Extensions → AuxKC
 #   out/firmware/amdgpu/*.bin                 /Library/NullMoth/firmware/amdgpu（NMXGPU が読む場所は固定）
 #   out/GPUBundles/NVMTLDriver.bundle, nvmtl/ /Library/GPUBundles（Metal プラグイン、RADV、libdrm、Vulkan ローダ、翻訳器）
 # ソースの版（上流と同じ。上流の手順にない部分の補足は各所のコメント）:
-#   thanhnndev/nvidia-macos-driver タグ ga403wm-890m-out58（NMXGPU）/ ga403wm-890m-nmxaccel-e836fbeb（NMXAccel）/
-#     ga403wm-890m-translator-82626a1f（翻訳器と NVMTLDriver）。thanhnndev/ga403wm-hackintosh（RADV のパッチ・許可リスト）
+#   thanhnndev/nvidia-macos-driver タグ ga403wm-890m-out58（NMXGPU）/ ga403wm-890m-nmxaccel-e836fbeb（NMXAccel, NMXAGDC）/
+#     ga403wm-890m-plugin-a6cec1b（翻訳器と NVMTLDriver）。thanhnndev/ga403wm-hackintosh（RADV のパッチ・許可リスト）
 #   freebsd/drm-kmod c16de0f9fa, freebsd/freebsd-src 9d82546ac2（sys/compat/linuxkpi, sys/contrib/{ck,dev/acpica/include}）
 #   NVIDIA/open-gpu-kernel-modules 610.57.04（NMXAccel のヘッダだけ）, Mesa bffd919, libdrm b97cbde,
 #   Khronos glslang / Vulkan-Headers / Vulkan-Loader vulkan-sdk-1.4.363.0, linux-firmware 20260916
@@ -29,7 +29,7 @@ fetch() {
   git -C "$dir" checkout -q FETCH_HEAD
 }
 G=https://github.com
-FORK_OUT=ga403wm-890m-out58 FORK_ACCEL=ga403wm-890m-nmxaccel-e836fbeb FORK_XLATE=ga403wm-890m-translator-82626a1f
+FORK_OUT=ga403wm-890m-out58 FORK_ACCEL=ga403wm-890m-nmxaccel-e836fbeb FORK_PLUGIN=ga403wm-890m-plugin-a6cec1b
 VK=vulkan-sdk-1.4.363.0
 
 # ---- 道具: Python 3.12 + meson/ninja/mako/cmake（Mesa は Python 3.10 以上が要る）、Rust
@@ -44,9 +44,10 @@ export PATH="$W/venv/bin:$HOME/.cargo/bin:$PATH"
 
 # ---- ソース
 log ソース取得
-fetch "$W/fork" $G/thanhnndev/nvidia-macos-driver.git "refs/tags/$FORK_OUT" gpu-port/xkpi kexts/NVRM
-fetch "$W/fork-accel" $G/thanhnndev/nvidia-macos-driver.git "refs/tags/$FORK_ACCEL" build kexts/NVRM gpu-port/xkpi/bsdcompat/include
-fetch "$W/fork-xlate" $G/thanhnndev/nvidia-macos-driver.git "refs/tags/$FORK_XLATE" translator plugin gpu-port/patches
+fetch "$W/fork" $G/thanhnndev/nvidia-macos-driver.git "refs/tags/$FORK_OUT" gpu-port/xkpi gpu-port/patches kexts/NVRM
+fetch "$W/fork-accel" $G/thanhnndev/nvidia-macos-driver.git "refs/tags/$FORK_ACCEL" build kexts/NVRM kexts/NMXAGDC gpu-port/xkpi/bsdcompat/include
+# プラグインと翻訳器は上流 v2 リリースで動作確認された組（WindowServer が画面を持つ 890M の Metal デバイスを使える ownsDisplay 判定入り）
+fetch "$W/fork-plugin" $G/thanhnndev/nvidia-macos-driver.git "refs/tags/$FORK_PLUGIN" translator plugin
 fetch "$W/hub" $G/thanhnndev/ga403wm-hackintosh.git HEAD scripts
 fetch "$W/gpu-src/drm-kmod" $G/freebsd/drm-kmod.git c16de0f9fa84f70b9551f69fde837a7f3a73c0e9
 fetch "$W/gpu-src/fbsd" $G/freebsd/freebsd-src.git 9d82546ac2def568ff2f55c63cd77c8d8ff959e2 \
@@ -74,16 +75,22 @@ git -C "$S/drm-kmod" checkout -q -- .          # all.sh が毎回パッチを当
 # ---- NMXAccel（NM_TAHOE=1 が macOS 26 用）
 log NMXAccel
 ( cd "$W/fork-accel" && OGKM=$W/ogkm610 NM_TAHOE=1 bash build/nmxaccel_build.sh kexts/NVRM "$W/out-accel" )
+# NMXAGDC: NMXAMDFB 用の AGDC サービス（無いと IOPresentment が画面情報を取れず、パネルにフレームが届かない）
+( cd "$W/fork-accel" && bash build/nmxagdc_build.sh kexts/NMXAGDC "$W/out-agdc" ) || die "NMXAGDC のビルド失敗"
 
 # ---- libdrm（NullMoth の macOS パッチ）、glslang、RADV
 log libdrm / glslang / RADV
 R=$W/radv
-if [ ! -f "$R/drm-inst/lib/libdrm.2.dylib" ]; then
-  git -C "$R/drm" apply "$W/fork-xlate/gpu-port/patches/libdrm-macos.patch"
+# 目印: libdrm-nmx-minor.patch（NMXGPU の clone ノードの minor を下位 8 bit に絞る。無いと Vulkan が GPU 0 個）
+if [ ! -f "$R/drm-inst/.nmx-minor" ]; then
+  git -C "$R/drm" checkout -- . && rm -rf "$R/drm/build"
+  git -C "$R/drm" apply "$W/fork/gpu-port/patches/libdrm-macos.patch"
+  git -C "$R/drm" apply "$HERE/libdrm-nmx-minor.patch"
   meson setup "$R/drm/build" "$R/drm" --prefix="$R/drm-inst" --buildtype=release -Damdgpu=enabled -Dtests=false \
     -Dradeon=disabled -Dnouveau=disabled -Dintel=disabled -Dvmwgfx=disabled -Dman-pages=disabled -Dvalgrind=disabled \
     -Dcairo-tests=disabled >/dev/null
   ninja -C "$R/drm/build" install >/dev/null
+  touch "$R/drm-inst/.nmx-minor"
 fi
 if [ ! -x "$R/glslang-inst/bin/glslangValidator" ]; then
   cmake -S "$W/glslang" -B "$W/glslang-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$R/glslang-inst" \
@@ -92,7 +99,7 @@ if [ ! -x "$R/glslang-inst/bin/glslangValidator" ]; then
 fi
 M=$R/mesa
 if [ -z "$(git -C "$M" status --porcelain)" ]; then
-  git -C "$M" apply "$W/fork-xlate/gpu-port/patches/mesa-macos.patch"
+  git -C "$M" apply "$W/fork/gpu-port/patches/mesa-macos.patch"
   git -C "$M" apply "$W/hub/scripts/radv/radv-nvmtl-surface-list.patch"
   git -C "$M" apply "$W/hub/scripts/radv/radv-disk-cache-euid.patch"
   git -C "$M" apply "$HERE/radv-nmxmap.patch"
@@ -102,10 +109,11 @@ nm -u "$M/build-codecs/libvulkan_radeon.dylib" | grep _drmNmxMmap >/dev/null || 
 
 # ---- 翻訳器（Rust）と Metal プラグイン、Vulkan ローダ
 log 翻訳器 / NVMTLDriver / Vulkan ローダ
-cargo build -q --release --manifest-path "$W/fork-xlate/translator/wrapper/Cargo.toml" --target-dir "$W/fork-xlate/translator/target"
+cargo build -q --release --manifest-path "$W/fork-plugin/translator/wrapper/Cargo.toml" --target-dir "$W/fork-plugin/translator/target"
 mkdir -p "$W/out-plugin"
-( cd "$W/fork-xlate/plugin" && xcrun clang -arch x86_64 -bundle -fobjc-arc -O1 -DNVMTL_RELEASE=1 -Wno-protocol \
-    -Wno-incomplete-implementation -I"$W/Vulkan-Headers/include" -o "$W/out-plugin/NVMTLDriver" NVMTLDevice.m \
+( cd "$W/fork-plugin/plugin" && xcrun clang -arch x86_64 -bundle -fobjc-arc -O1 -DNVMTL_RELEASE=1 -Wno-protocol \
+    -Wno-incomplete-implementation \
+    -I"$W/Vulkan-Headers/include" -o "$W/out-plugin/NVMTLDriver" NVMTLDevice.m \
     -framework Foundation -framework Metal -framework IOSurface -framework MetalFX -framework IOKit \
     -framework CoreFoundation 2>"$W/out-plugin/err.txt" ) || { grep -A2 ': error:' "$W/out-plugin/err.txt" | head; die "プラグインのビルド失敗"; }
 if [ ! -f "$W/vkloader-build/loader/libvulkan.1.dylib" ]; then
@@ -127,12 +135,12 @@ done
 # ---- まとめる: インストール先の名前（/Library/GPUBundles/nvmtl/…）にして、rpath を消し、ad hoc 署名
 log "out/ にまとめる"
 rm -rf "$OUT"; mkdir -p "$OUT/kexts" "$OUT/firmware" "$OUT/GPUBundles/nvmtl" "$OUT/GPUBundles/NVMTLDriver.bundle/Contents/MacOS"
-cp -R "$W/out-gpu/NMXGPU.kext" "$W/out-accel/NMXAccel.kext" "$OUT/kexts/"
+cp -R "$W/out-gpu/NMXGPU.kext" "$W/out-accel/NMXAccel.kext" "$W/out-agdc/NMXAGDC.kext" "$OUT/kexts/"
 cp -R "$FW" "$OUT/firmware/"
 N=/Library/GPUBundles/nvmtl; U=$OUT/GPUBundles/nvmtl
 cp "$M/build-codecs/libvulkan_radeon.dylib" "$U/"
 cp "$R/drm-inst/lib/libdrm.2.dylib" "$R/drm-inst/lib/libdrm_amdgpu.1.dylib" "$U/"
-cp "$W/fork-xlate/translator/target/release/libnvmtl_translate.dylib" "$U/"
+cp "$W/fork-plugin/translator/target/release/libnvmtl_translate.dylib" "$U/"
 cp -L "$W/vkloader-build/loader/libvulkan.1.dylib" "$U/libvulkan.dylib"
 cat > "$U/radeon_icd.json" <<EOF
 { "file_format_version": "1.0.1", "ICD": { "library_path": "$N/libvulkan_radeon.dylib", "api_version": "1.4.335" } }
@@ -154,7 +162,7 @@ cp "$W/out-plugin/NVMTLDriver" "$P/MacOS/"
  'CFBundleShortVersionString':'0.1','CFBundleVersion':'0.1'}, open(sys.argv[1],'wb'))" "$P/Info.plist"
 codesign -f -s - "$OUT/GPUBundles/NVMTLDriver.bundle" 2>/dev/null
 cp "$W/hub/scripts/nvmtl-allow.txt" "$OUT/GPUBundles/nvmtl-allow.txt"
-for k in NMXGPU NMXAccel; do codesign -f -s - "$OUT/kexts/$k.kext" 2>/dev/null; done
+for k in NMXGPU NMXAccel NMXAGDC; do codesign -f -s - "$OUT/kexts/$k.kext" 2>/dev/null; done
 ( cd "$OUT" && find . -type f ! -name SHA256SUMS -exec shasum -a 256 {} + | sort -k2 > SHA256SUMS )
 echo "完了: $OUT"
 ls -la "$OUT/kexts" "$OUT/GPUBundles/nvmtl"

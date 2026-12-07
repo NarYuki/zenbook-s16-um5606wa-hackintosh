@@ -3,7 +3,7 @@
 #   sudo bash post-install/nmx-install.sh --dry-run               何をするか表示だけ
 #   sudo bash post-install/nmx-install.sh --efi <VFCT.bin>        EFI 側: StrixVFCT.kext を作って入れ、config-nmx に切り替え
 #   sudo bash post-install/nmx-install.sh                         macOS 側: カーネル（NMXGPU）+ ファームウェアだけ
-#   sudo bash post-install/nmx-install.sh --accel                 macOS 側: 上に加えて NMXAccel と Metal ユーザランド
+#   sudo bash post-install/nmx-install.sh --accel                 macOS 側: 上に加えて NMXAccel・NMXAGDC と Metal ユーザランド
 # 順番: --efi → 本体（まずカーネルだけ）→ 再起動して画面と ioreg を確認 → --accel → 再起動。
 # 画面が出ないとき: 電源長押し → OpenCore ピッカーで「No GPU (switch config + reboot)」（config-nogpu には nmxamd=1 が
 #   無いので NMXGPU は GPU に付かない）。外すとき: sudo bash post-install/nmx-remove.sh
@@ -81,8 +81,8 @@ fi
 # ---- ファームウェアとカーネル拡張
 run mkdir -p "$FWD"; run rm -rf "$FWD/amdgpu"; run ditto "$O/firmware/amdgpu" "$FWD/amdgpu"
 run chown -R root:wheel /Library/NullMoth; run chmod -R go-w,a+rX /Library/NullMoth
-kexts=NMXGPU; [ $accel = 1 ] && kexts="NMXGPU NMXAccel"
-if [ $accel = 0 ] && [ -e $EXT/NMXAccel.kext ]; then run rm -rf $EXT/NMXAccel.kext; fi
+kexts=NMXGPU; [ $accel = 1 ] && kexts="NMXGPU NMXAccel NMXAGDC"
+if [ $accel = 0 ]; then for k in NMXAccel NMXAGDC; do if [ -e $EXT/$k.kext ]; then run rm -rf $EXT/$k.kext; fi; done; fi
 for k in $kexts; do
   run rm -rf "$EXT/$k.kext"; run ditto "$O/kexts/$k.kext" "$EXT/$k.kext"
   run chown -R root:wheel "$EXT/$k.kext"; run chmod -R 755 "$EXT/$k.kext"
