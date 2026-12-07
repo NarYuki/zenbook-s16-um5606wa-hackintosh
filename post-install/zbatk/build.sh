@@ -47,3 +47,7 @@ kext AmdCppc "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$R/kexts
 xcrun clang -Wall -Wextra -O2 -arch x86_64 "$HERE/zbpolicy.c" -framework CoreFoundation -framework IOKit -o "$OUT/zbpolicy"
 codesign -f -s - "$OUT/zbpolicy" 2>/dev/null
 echo "zbpolicy $(md5 -q "$OUT/zbpolicy")"
+xcrun clang -Wall -O2 -arch x86_64 "$HERE/zbbright.c" -F/System/Library/PrivateFrameworks -framework DisplayServices \
+  -framework ApplicationServices -framework IOKit -o "$OUT/zbbright"
+codesign -f -s - "$OUT/zbbright" 2>/dev/null
+echo "zbbright $(md5 -q "$OUT/zbbright")"

@@ -12,7 +12,7 @@ dry=0 rm_=0
 for a in "$@"; do case "$a" in --dry-run) dry=1 ;; --remove) rm_=1 ;; *) die "不明な引数: $a" ;; esac; done
 [ $dry = 1 ] || [ "$(id -u)" = 0 ] || die "sudo を付けて実行してください"
 run() { if [ $dry = 1 ]; then echo "[dry-run] $*"; else "$@"; fi; }
-EXT=/Library/Extensions; LD=/Library/LaunchDaemons/com.zenbook.zbpolicy.plist
+EXT=/Library/Extensions; LD=/Library/LaunchDaemons/com.zenbook.zbpolicy.plist; LA=/Library/LaunchAgents/com.zenbook.zbbright.plist
 auxkc() {
   run kmutil create -n aux --volume-root / --allow-missing-kdk --kernel /System/Library/Kernels/kernel \
     -B /System/Library/KernelCollections/BootKernelExtensions.kc -S /System/Library/KernelCollections/SystemKernelExtensions.kc \
@@ -20,6 +20,7 @@ auxkc() {
 }
 if [ $rm_ = 1 ]; then
   [ -e $LD ] && { run launchctl bootout system $LD 2>/dev/null || true; run rm -f $LD; }
+  run rm -f $LA /usr/local/libexec/zbbright
   run rm -rf $EXT/ZenbookAtk.kext $EXT/AmdCppc.kext /usr/local/libexec/zbpolicy /usr/local/bin/zbatk
   auxkc; echo "外しました（/etc/zbatk.conf は残しています）。再起動してください。"; exit 0
 fi
@@ -34,6 +35,9 @@ run install -m 755 -o root -g wheel "$O/zbpolicy" /usr/local/libexec/zbpolicy
 run install -m 755 -o root -g wheel "$HERE/zbatk/zbatk" /usr/local/bin/zbatk
 [ -e /etc/zbatk.conf ] || run install -m 644 -o root -g wheel "$HERE/zbatk/zbatk.conf" /etc/zbatk.conf
 run install -m 644 -o root -g wheel "$HERE/zbatk/com.zenbook.zbpolicy.plist" $LD
+# 輝度の保存と復元（ログイン画面とログイン後。保存先 /Users/Shared/.zbbright）
+run install -m 755 -o root -g wheel "$O/zbbright" /usr/local/libexec/zbbright
+run install -m 644 -o root -g wheel "$HERE/zbatk/com.zenbook.zbbright.plist" $LA
 auxkc
 if [ $dry = 0 ]; then
   kmutil inspect -a x86_64 -A /Library/KernelCollections/AuxiliaryKernelExtensions.kc 2>/dev/null | grep -E 'ZenbookAtk|AmdCppc' ||
