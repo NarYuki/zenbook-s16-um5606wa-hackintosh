@@ -371,7 +371,11 @@ int main(int argc, char **argv)
             }
             // route follows the default output: on only for the built-in speakers
             AudioObjectID out = default_output();
-            bool want = is_builtin_speaker(out) && tcc_audio_capture(false) == 0;
+            bool granted = perm == 0 || (perm = tcc_audio_capture(false)) == 0;
+            // TCC keeps a process's first answer: once the user adds zbdsp in Settings only a new process sees it.
+            // Not granted: exit after 30 s and let launchd start a fresh one.
+            if (!granted && tick > 120) { logf("zbdsp: no permission yet, restarting to re-check"); return 1; }
+            bool want = is_builtin_speaker(out) && granted;
             if (r.tap && (!want || out != r.out)) route_down(r);
             if (!r.tap && want && failWait-- <= 0) {
                 if (!route_up(r, out)) failWait = 20;   // retry in 5 s
