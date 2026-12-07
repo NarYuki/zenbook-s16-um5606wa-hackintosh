@@ -11,7 +11,8 @@ USBのEFIには設定が5つ入っている。起動に使われるのは常に 
 | `config-wifi.plist` | 基本 + Wi-Fi |
 | `config-bt.plist` | 基本 + Wi-Fi + Bluetooth |
 | `config-gpu.plist` | 基本 + Wi-Fi + Bluetooth + GPUの起動側の準備（SIPを大きく緩める） |
-| `config.plist` | **USB上では `config-wifi.plist` と同じ**（インストーラでWi-Fiを使うため）。リポジトリ内では基本と同じ |
+| `config-s0ix.plist` | 基本 + S0スリープ（`SSDT-S0IDLE`、`StrixS0ix`、`AmdCppc`）。Wi-Fi等とは独立 |
+| `config.plist` | 基本と同じ（USB上も） |
 
 Wi-Fi入りの設定でインストーラが起動しなくなった場合は、Linuxから基本に戻す（USBを挿して実行。`sdX1` は `lsblk` で確認）。
 
@@ -23,7 +24,7 @@ udisksctl mount -b /dev/sdX1 && cp /run/media/$USER/EFI/EFI/OC/config-base.plist
 
 ```bash
 sudo bash post-install/switch-config.sh          # 今の状態を表示
-sudo bash post-install/switch-config.sh bt       # config-bt.plist を有効に（wifi / bt / gpu / base）
+sudo bash post-install/switch-config.sh bt       # config-bt.plist を有効に（wifi / bt / gpu / s0ix / base）
 sudo bash post-install/switch-config.sh base     # 基本に戻す
 ```
 
@@ -34,7 +35,7 @@ sudo bash post-install/switch-config.sh base     # 基本に戻す
 
 [thanhnndev/mt7925-macos](https://github.com/thanhnndev/mt7925-macos) v2.0-beta.1 / bt-v1.2。作者の検証はGA403WMのみ。
 
-1. Wi-Fiは最初から有効（USBの `config.plist` が `config-wifi.plist`）。メニューバーのWi-Fiから接続する
+1. `sudo bash post-install/switch-config.sh wifi` → 再起動。メニューバーのWi-Fiから接続する
 2. Bluetoothも使うなら `sudo bash post-install/switch-config.sh bt` → 再起動
 
 知っておくこと:
@@ -90,3 +91,15 @@ OpenCoreピッカーで起動引数を足せないので、`config.plist` を基
 フラグファイル: `/Users/Shared/gpu/phxboot-off`。
 
 このPCの実測値は [../hw/README.md](../hw/README.md)。
+
+## 3. スリープ（S0 / Modern Standby）
+
+[thanhnndev/ga403wm-hackintosh](https://github.com/thanhnndev/ga403wm-hackintosh) v2.1 の `StrixS0ix` 0.1.3 と `AmdCppc` 0.2.1（SHA256確認済み）。
+作者の検証はGA403WM（同じHX 370）、macOS `25G241` / `25G332` のみ。
+
+基本設定は `_S3→XS3` でS3を無効にしているので、macOSはスリープを拒否する（固まらない）。
+`sudo bash post-install/switch-config.sh s0ix` → 再起動で、`\_SB.LPS0` によりS0スリープが有効になる。
+
+- `StrixS0ix` はこのカーネルに合わない場合、スリープを止める側に倒れる設計（`kPMCPUAssertion`）
+- 確認: `pmset -g` の `sleep` 可否、`ioreg -l | grep -i S0ix`
+- スリープから戻らなければ電源長押し → 基本設定に戻す

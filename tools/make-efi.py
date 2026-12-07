@@ -22,8 +22,8 @@ for d in ('OpenRuntime.efi', 'ResetNvramEntry.efi'):
     shutil.copy(f'{BUILD}/{d}', f'{OUT}/OC/Drivers/{d}')
 shutil.copy(f'{R}/dl/HfsPlus.efi', f'{OUT}/OC/Drivers/HfsPlus.efi')
 shutil.copy(f'{BUILD}/Shell.efi', f'{OUT}/OC/Tools/OpenShell.efi')
-ssdts = ['SSDT-ACPSR.aml', 'SSDT-EC-USBX.aml', 'SSDT-PLUG-ALT.aml', 'SSDT-XOSI.aml']
-for s in ssdts:
+ssdts = ['SSDT-ACPSR.aml', 'SSDT-EC-USBX.aml', 'SSDT-PLUG-ALT.aml', 'SSDT-PTS5.aml', 'SSDT-XOSI.aml']
+for s in ssdts + ['SSDT-S0IDLE.aml']:
     shutil.copy(f'{R}/acpi-src/{s}', f'{OUT}/OC/ACPI/{s}')
 
 # (source dir, bundle path inside Kexts, enabled, comment)
@@ -86,6 +86,18 @@ c['ACPI']['Patch'] = [dict(Base='', BaseSkip=0, Comment='_OSI to XOSI (pairs wit
     dict(Base='', BaseSkip=0, Comment='AC0._PSR to XPSR (pairs with SSDT-ACPSR)', Count=1, Enabled=True,
          Find=bytes.fromhex('1447075F50535200'), Limit=0, Mask=b'', OemTableId=b'',
          Replace=bytes.fromhex('1447075850535200'), ReplaceMask=b'',
+         Skip=0, TableLength=75694, TableSignature=b'DSDT'),
+    # The firmware still declares _S3, but Strix cannot resume from it: macOS idle-sleeps into S3
+    # and never comes back (installer froze unless the touchpad was kept busy). With XS3 macOS
+    # reports "S4 S5" only and refuses sleep, as on the GA403WM whose firmware ships XS3.
+    dict(Base='', BaseSkip=0, Comment='_S3 to XS3 (no S3 resume on Strix; disables S3 sleep)', Count=1, Enabled=True,
+         Find=bytes.fromhex('085F53335F'), Limit=0, Mask=b'', OemTableId=b'',
+         Replace=bytes.fromhex('085853335F'), ReplaceMask=b'',
+         Skip=0, TableLength=75694, TableSignature=b'DSDT'),
+    # Shutdown re-power fix from the GA403WM (same topology): clears PME_En on USB/USB4 at _PTS(5).
+    dict(Base='', BaseSkip=0, Comment='_PTS to ZPTS (pairs with SSDT-PTS5)', Count=1, Enabled=True,
+         Find=bytes.fromhex('5F50545301'), Limit=0, Mask=b'', OemTableId=b'',
+         Replace=bytes.fromhex('5A50545301'), ReplaceMask=b'',
          Skip=0, TableLength=75694, TableSignature=b'DSDT')]
 # ---- Booter
 # Firmware exposes 5 runtime MMIO regions (from Linux "efi: ... MMIO range"):
@@ -222,3 +234,16 @@ add_bootargs(gpu, '-amfipassbeta ipc_control_port_options=0 phxdebug=1')
 gpu['NVRAM']['Add'][A]['csr-active-config'] = bytes.fromhex('7F080000')
 plistlib.dump(gpu, open(f'{OUT}/OC/config-gpu.plist', 'wb'), sort_keys=True)
 print('layer: config-gpu.plist | kexts:', len(gpu['Kernel']['Add']))
+
+# S0 (Modern Standby) sleep, from thanhnndev/ga403wm-hackintosh v2.1 (Clear BSD), tested there only on
+# macOS 25G241 / 25G332. SSDT-S0IDLE makes macOS use S0 idle; StrixS0ix supplies the CPU halt AMD lacks
+# (without it the halt is cli;hlt forever). AmdCppc: CPPC/EPP and sensors, gated to family 1Ah model 24h.
+# Independent of the Wi-Fi/BT/GPU chain: built on the base config.
+s0 = copy.deepcopy(c)
+s0['ACPI']['Add'].append(dict(Comment='SSDT-S0IDLE.aml (\\_SB.LPS0 = 1 under Darwin)', Enabled=True, Path='SSDT-S0IDLE.aml'))
+add_kexts(s0, [
+    ('Strix/AmdCppc.kext', 'AmdCppc.kext', 'AMD CPPC / EPP, Tctl and package power (Strix Point)', ''),
+    ('Strix/StrixS0ix.kext', 'StrixS0ix.kext', 'S0 idle system sleep: CPU halt + Modern Standby _DSM', '25.0.0'),
+])
+plistlib.dump(s0, open(f'{OUT}/OC/config-s0ix.plist', 'wb'), sort_keys=True)
+print('layer: config-s0ix.plist | kexts:', len(s0['Kernel']['Add']))

@@ -20,6 +20,8 @@
 | カーネルの配置位置（slide）が乱数で有効範囲の上端寄りになると、同じ `EXITBS:START` で止まる（126、242で停止、167で起動） | 起動引数で `slide=167` に固定 |
 | USBコントローラ（`1022:151x`）が1番目の割り込み口でしか割り込みを上げず、macOSは転送完了を2番目に振り分けるため、USBが2秒おきにしか反応しない（マウス不動、USBメモリが時間切れで `Still waiting for root device`） | `ItlXhciKick.kext`（[thanhnndev/ga403wm-hackintosh](https://github.com/thanhnndev/ga403wm-hackintosh) v2.1、Clear BSD） |
 | `AC0._PSR` が毎回AMD ALIBで失敗し、ACPIエラーが止まらない | DSDTの `_PSR` を改名し `SSDT-ACPSR` で置き換え |
+| ファームウェアに `_S3` が残っているがStrixはS3から復帰できない。放置するとmacOSがS3に入り固まる（インストーラ中もトラックパッドを触り続けないとフリーズ） | `_S3→XS3` リネームでS3を無効化（GA403WMはファームウェア側が最初から `XS3`） |
+| シャットダウン後に勝手に電源が入る（GA403WMで判明。PCI構成が同じなので予防） | `SSDT-PTS5` + `_PTS→ZPTS`（GA403WMから流用） |
 | OpenCore 1.0.8 が Zen 5 (family 1Ah) の周波数IDを8bitに切り詰め、FSBを約9.6MHzと誤算する（正しくは100MHz）。カーネルのタイマーが約10倍ずれる | `tools/opencore-zen5-fsb.diff` を当ててソースからビルド |
 | ファームウェアがCPUを `ACPI0007` デバイス (`\_SB.PLTF.C000`〜`C017`) で定義しており、macOSが認識しない | `SSDT-PLUG-ALT`（Processorオブジェクト24個） |
 | AMD_Vanilla は 1Ah を公式サポート外 | パッチ自体はそのまま使用（同じHX 370機での動作報告あり）。コア数は12 (`0x0C`) |
@@ -39,7 +41,7 @@ BIOSイメージ (`bios/raw/UM5606WAAS.321`) からACPIテーブルを抽出し�
 | **GPU (Radeon 890M)** | **ドライバなし。画面は出るがアクセラレーションなし（非常に遅い）** |
 | **Wi-Fi (MT7925) / Bluetooth** | **非対応** |
 | **音声 (ALC294 + CS35L56アンプ)** | **非対応**（Tahoe は AppleHDA 自体が無い） |
-| スリープ | 未検証。使わない前提 |
+| スリープ | 基本設定ではS3を無効化しているのでスリープしない。S0スリープは `config-s0ix.plist`（未検証） |
 
 GPUとWi-Fiには第三者の実験的ドライバがある（下記）。このEFIには入れていない。
 
