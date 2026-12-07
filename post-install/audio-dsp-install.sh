@@ -16,7 +16,12 @@ xcrun clang++ -std=c++17 -O2 -fobjc-arc -Wall -Wno-unused-function -I. zbdsp.mm 
   -sectcreate __TEXT __info_plist Info.plist -o ../out/zbdsp
 codesign -s - -f -i com.zenbook.zbdsp ../out/zbdsp
 mkdir -p "$D" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
-cp ../out/zbdsp "$D/zbdsp"
+# 許可（システムオーディオ収録）は署名のハッシュに付く: 中身が同じなら置き換えない。変わったら許可を付け直す必要がある
+if cmp -s ../out/zbdsp "$D/zbdsp"; then :; else
+  cp ../out/zbdsp "$D/zbdsp"
+  echo "zbdsp が新しくなりました: 設定 →「画面とシステムオーディオ収録」→「システムオーディオ収録のみ」で zbdsp を一度 − で消して ＋ で足し直してください"
+  open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AudioCapture"; open -R "$D/zbdsp"
+fi
 [ -f "$D/betteraudio.ini" ] || cp betteraudio.ini "$D/betteraudio.ini"
 /usr/bin/python3 -I - "$PL" "$D/zbdsp" "$HOME/Library/Logs/zbdsp.log" <<'PY'
 import plistlib, sys
