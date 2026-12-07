@@ -39,6 +39,12 @@ xcrun clang++ -arch x86_64 -mmacosx-version-min=26.0 -fapple-kext -nostdlib -Xli
 cp "$HERE/zbamp/Info.plist" "$k/Contents/Info.plist"; codesign -f -s - "$k" 2>/dev/null; rm -rf "$o"
 xcrun clang -O2 -Wall -Wno-unused-function -arch x86_64 "$HERE/zbamp/zbampctl.c" -framework IOKit -framework CoreFoundation -o "$OUT/zbampctl"
 codesign -f -s - "$OUT/zbampctl" 2>/dev/null
+# alc-verb（AppleALC の診断ツール、GPL-2.0。ソースは dl/ に取ってくるだけ）: コーデックの調査用（zbcodec.sh）
+A=$HERE/dl/AppleALC; REV=ff01db21749271916d44605503499ceaa61d94b2
+[ -d "$A/.git" ] || git clone -q --depth 1 https://github.com/acidanthera/AppleALC.git "$A"
+[ "$(git -C "$A" rev-parse HEAD)" = $REV ] || { git -C "$A" fetch -q --depth 1 origin $REV && git -C "$A" checkout -q --detach $REV; }
+xcrun clang -O2 -Wall -Wno-deprecated-declarations -arch x86_64 -I "$A/AppleALC" -I "$A/alc-verb" "$A/alc-verb/main.c" \
+  -framework IOKit -framework CoreFoundation -o "$OUT/alc-verb"
 for n in 1 2 3 4; do   # オフラインで 4 個とも読めることを確かめる
   "$OUT/zbampctl" --dry -a 0x3$((n - 1)) fwload "$FW/CS35L56_Rev3.11.16.wmfw" "$FW/cs35l56-b0-dsp1-misc-10431df3-amp$n.bin" | tail -1
 done

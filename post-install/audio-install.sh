@@ -5,6 +5,7 @@
 #   sudo bash post-install/audio-install.sh [--layout N] [--dry-run]   既定のレイアウト 44（ASUS UX534 用）
 #   sudo bash post-install/audio-install.sh --generic                  レイアウトが合わないとき: 内蔵の汎用ドライバ（-shdavd）
 #   sudo bash post-install/audio-install.sh --remove
+#   --verbs: AppleALC の HDA verb 送信（alcverbs=1）も有効にする。コーデックの調査用（audio/zbcodec.sh）
 # SimpleHDA の中身は Apple の AppleHDA なのでリポジトリには入れず、ここで取ってきてハッシュを確かめる。
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -12,9 +13,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 VER=v1.0.3; ZIP_SHA=b7876d9dc18da056d9dd9467fc4a2efc6bc8b64daeccf6a023770096c0a8dc3e
 URL=https://github.com/laobamac/SimpleHDA/releases/download/$VER/SimpleHDA-Tahoe-$VER-RELEASE.zip
 HDEF='PciRoot(0x0)/Pci(0x8,0x1)/Pci(0x0,0x6)'
-layout=44 act=add dry=0 generic=0
+layout=44 act=add dry=0 generic=0 verbs=0
 while [ $# -gt 0 ]; do case "$1" in
-  --layout) layout=$2; shift ;; --remove) act=remove ;; --dry-run) dry=1 ;; --generic) generic=1 ;;
+  --layout) layout=$2; shift ;; --remove) act=remove ;; --dry-run) dry=1 ;; --generic) generic=1 ;; --verbs) verbs=1 ;;
   *) echo "不明な引数: $1" >&2; exit 1 ;; esac; shift; done
 [ $dry = 1 ] || [ "$(id -u)" = 0 ] || { echo "sudo を付けて実行してください" >&2; exit 1; }
 DL=$HERE/audio/dl; P=$DL/SimpleHDA-Tahoe-$VER-RELEASE
@@ -35,9 +36,9 @@ for f in "${OC_ESPS[@]}"; do
     if [ $dry = 1 ]; then echo "[dry-run] $oc/Kexts/SimpleHDA.kext を入れる"; else rm -rf "$oc/Kexts/SimpleHDA.kext"; ditto "$P/SimpleHDA.kext" "$oc/Kexts/SimpleHDA.kext"; fi
   fi
   [ $dry = 1 ] && continue
-  /usr/bin/python3 -I - "$act" "$layout" "$generic" "$HDEF" "$oc"/config*.plist <<'PY'
+  /usr/bin/python3 -I - "$act" "$layout" "$generic" "$HDEF" "$verbs" "$oc"/config*.plist <<'PY'
 import plistlib, shutil, sys, os
-act, layout, generic, hdef, files = sys.argv[1], int(sys.argv[2]), sys.argv[3] == '1', sys.argv[4], sys.argv[5:]
+act, layout, generic, hdef, verbs, files = sys.argv[1], int(sys.argv[2]), sys.argv[3] == '1', sys.argv[4], sys.argv[5] == '1', sys.argv[6:]
 for p in files:
     if not p.endswith('.plist'): continue
     c = plistlib.load(open(p, 'rb')); add = c['Kernel']['Add']
@@ -45,7 +46,7 @@ for p in files:
     if act == 'add' and not os.path.exists(p + '.pre-audio'): shutil.copy2(p, p + '.pre-audio')
     add[:] = [k for k in add if k.get('BundlePath') != 'SimpleHDA.kext']
     nv = c['NVRAM']['Add'].setdefault('7C436110-AB2A-4BBB-A880-FE41995C9F82', {})
-    ba = [a for a in nv.get('boot-args', '').split() if not a.startswith(('shda-lang=', '-shdavd', 'alcid=', 'shdaid='))]
+    ba = [a for a in nv.get('boot-args', '').split() if not a.startswith(('shda-lang=', '-shdavd', 'alcid=', 'shdaid=', 'alcverbs='))]
     dp = c.setdefault('DeviceProperties', {}).setdefault('Add', {})
     if act == 'add':
         i = next(i for i, k in enumerate(add) if k.get('BundlePath') == 'Lilu.kext')
@@ -54,7 +55,7 @@ for p in files:
                            'PlistPath': 'Contents/Info.plist'})
         c['Kernel']['Quirks']['DisableLinkeditJettison'] = True
         dp.setdefault(hdef, {})['layout-id'] = layout.to_bytes(4, 'little')
-        ba += ['shda-lang=en'] + (['-shdavd'] if generic else [])
+        ba += ['shda-lang=en'] + (['-shdavd'] if generic else []) + (['alcverbs=1'] if verbs else [])
         what = f'SimpleHDA を Lilu の次に、layout-id {layout}' + ('、汎用ドライバ' if generic else '')
     else:
         if hdef in dp: dp[hdef].pop('layout-id', None); dp[hdef] or dp.pop(hdef)
