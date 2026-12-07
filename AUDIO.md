@@ -92,6 +92,15 @@ GA403 は ALC285 + CS35L56 ×2 で、内蔵スピーカーの音出しまで確�
   起動時に silicon ID で照合して CAL_AMBIENT / CAL_R / CAL_STATUS / CAL_CHECKSUM に書き、AUDIO_REINIT（Linux cs-amp-lib と同じ）。
 - 温度: `sudo zbampctl temps`（TEMP_COIL_EST、MAX_TEMP、振幅の制御値。読むだけ）。
 
+## 3.6 手順 3 の実装（zbdsp、2026-12-07）
+- `post-install/audio/zbdsp/`: BetterAudio の `SpeakerDsp.h` / `SharedState.h` と `betteraudio.ini` をそのまま使う。
+- 仮想デバイスは作らない。CoreAudio のプロセスタップ（全アプリ、タップ中はミュート）→ 非公開の集約デバイス → DSP → Built-in Output。
+  既定の出力が内蔵スピーカー（データソース `ispk`）のときだけタップを張り、ヘッドホン・HDMI・Bluetooth では外す。
+  zbdsp が落ちるとタップも消えて素通しに戻る。macOS の音量は DSP の後でかかる（hwVolume = true として模型を音量で縮める）。
+- 入れ方: `bash post-install/audio-dsp-install.sh`（sudo 不要、LaunchAgent）。「画面とシステムオーディオ収録」→
+  「システムオーディオ収録のみ」に `~/Library/Application Support/zbdsp/zbdsp` を手で足す（launchd からは許可ダイアログが出ない）。
+- 熱模型の周囲温度は今は既定値（40 ℃）。アンプの `TEMP_COIL_EST` の単位が分かったらそちらに替える。
+
 ## 4. 未確認・注意
 - コーデックが本当に ALC294 か（手順 1 の後に `IOHDACodecVendorID` で確認）。
 - アンプが secured かどうか。
