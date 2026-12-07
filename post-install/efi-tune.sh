@@ -39,8 +39,10 @@ for p in files:
     nv = c.get('NVRAM', {}).get('Add', {}).get('7C436110-AB2A-4BBB-A880-FE41995C9F82', {})
     ba = nv.get('boot-args', '').split(); extra = ''
     if 'nmxamd=1' in ba:
-        ba = [a for a in ba if not a.startswith(('nmxhwcur=', 'nmxhwcolor='))]
-        if act == 'add': ba += ['nmxhwcur=1', 'nmxhwcolor=1']
+        ba = [a for a in ba if not a.startswith(('nmxhwcur=', 'nmxhwcolor=', '-nmxnoscale'))]
+        # -nmxnoscale: HiDPI の拡大縮小モードを出さない。縮小で DC がパイプを 2 本に分けると NMXGPU が落ちる
+        # （dcn20_build_pipe_pix_clk_params の NULL 参照、2026-12-07 のパニック 2 件）。直るまでは常に付ける
+        if act == 'add': ba += ['nmxhwcur=1', 'nmxhwcolor=1', '-nmxnoscale']
         nv['boot-args'] = ' '.join(ba); extra = '、カーソル面と色補正 ' + ('入れた' if act == 'add' else '外した')
     plistlib.dump(c, open(p, 'wb'))
     print('  ', os.path.basename(p), 'ASPM L1 ' + ('入れた' if act == 'add' else '外した') + extra)
