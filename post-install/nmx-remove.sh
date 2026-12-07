@@ -20,7 +20,8 @@ if [ $efi_only = 0 ]; then
   bk=/Users/Shared/removed-nmx-$stamp; moved=0
   for p in /Library/Extensions/NMXGPU.kext /Library/Extensions/NMXAccel.kext /Library/Extensions/NMXAGDC.kext /Library/NullMoth/firmware \
            /Library/GPUBundles/nvmtl /Library/GPUBundles/NVMTLDriver.bundle /Library/GPUBundles/nvmtl-allow.txt \
-           /Library/LaunchDaemons/com.zenbook.nmx-flip.plist /Library/NullMoth/nmx-flip.sh; do
+           /Library/LaunchDaemons/com.zenbook.nmx-flip.plist /Library/NullMoth/nmx-flip.sh \
+           /Library/LaunchDaemons/com.zenbook.nmx-seed.plist /Library/NullMoth/nmx-seed-harvest.sh; do
     [ -e "$p" ] || continue
     run mkdir -p "$bk$(dirname "$p")"; run mv "$p" "$bk$p"; moved=1; echo "移動: $p -> $bk$p"
   done

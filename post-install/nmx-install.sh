@@ -121,6 +121,17 @@ if [ $accel = 1 ]; then
   fi
 fi
 
+# ---- 共有キャッシュの収集（--accel のとき）。各アプリのキャッシュに溜まった spvcache・Mesa の機械語・索引のうち、
+# 別々の 2 か所以上で同じものを seed に足す（起動時と 6 時間ごと）。アプリを初めて開いたときの翻訳とコンパイルを減らす
+HD=/Library/LaunchDaemons/com.zenbook.nmx-seed.plist
+if [ $accel = 1 ]; then
+  run install -m 755 -o root -g wheel "$HERE/nmx/nmx-seed-harvest.sh" /Library/NullMoth/nmx-seed-harvest.sh
+  run install -m 644 -o root -g wheel "$HERE/nmx/com.zenbook.nmx-seed.plist" $HD
+  [ $dry = 1 ] || bash /Library/NullMoth/nmx-seed-harvest.sh | sed 's/^/   収集: /'
+elif [ -e $HD ]; then
+  run launchctl bootout system $HD 2>/dev/null || true; run rm -f $HD /Library/NullMoth/nmx-seed-harvest.sh
+fi
+
 # ---- zero-copy flip を起動時にオン（--accel のとき）。CPU で画面をコピーする方式（既定）は 2880x1800 で極端に遅い
 FD=/Library/LaunchDaemons/com.zenbook.nmx-flip.plist
 if [ $accel = 1 ]; then
